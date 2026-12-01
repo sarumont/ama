@@ -73,35 +73,29 @@ AMA_OUTPUT_MOVIES=/media/movies
 AMA_WEB_PORT=9090
 ```
 
+`AMA_MAKEMKV_ACCEPT_EULA=yes` looks like one of these but is not a config
+value: it is read only by the container's `docker-entrypoint.sh` (see
+[Docker Compose Example](#docker-compose-example)) and has no `ama.yaml`
+equivalent.
+
 ## Docker Compose Example
 
-The final image (`ama:latest`, with MakeMKV) is **always built locally, never
-pulled**. MakeMKV's binary package is not freely redistributable, so the
-top-level `Dockerfile` downloads and compiles MakeMKV at build time and no
-image with MakeMKV in it is published anywhere. The build therefore requires
-you to accept the [MakeMKV EULA](https://www.makemkv.com/eula/) explicitly
-via a build arg.
+CI publishes the image — the `ama` binary plus MakeMKV, whipper, ffmpeg,
+mkvtoolnix, tesseract and pgsrip — as **`ghcr.io/sarumont/ama`** (tagged
+`latest` and the commit SHA) on every merge to `main`; see `Dockerfile` and
+`.github/workflows/docker.yml`.
 
-Everything *except* MakeMKV — whipper, ffmpeg, mkvtoolnix, tesseract, pgsrip,
-the compiled `ama` binary — lives in a separate, publishable `ama-base` image
-that CI builds and pushes to `ghcr.io/sarumont/ama-base` on every merge to
-`main` (see `.github/workflows/docker.yml` and `Dockerfile.base`'s header
-comment). The top-level `Dockerfile` layers MakeMKV on top of it. Two ways to
-build:
+**MakeMKV EULA.** MakeMKV ships in the image unmodified, together with its
+EULA, as the EULA's redistribution clause permits (see the `Dockerfile`
+header). Using it is still your call: `makemkvcon` is only put on `PATH` when
+you set `AMA_MAKEMKV_ACCEPT_EULA=yes`, after reading the EULA
+(`/opt/makemkv/share/doc/makemkv/EULA` in the image, or
+<https://www.makemkv.com/eula/>). Without it the container runs normally and
+CD ripping works, but Blu-ray ripping is disabled (startup logs say so).
 
-- **Pull `ama-base`, build MakeMKV locally (default, fast).** The plain
-  `docker build` below pulls `ghcr.io/sarumont/ama-base:latest` for its base
-  layer and only compiles MakeMKV itself.
-- **Build everything from scratch, including `ama-base` (fully
-  offline-auditable).** For anyone who doesn't want to trust the published
-  base, build it yourself first and point the final build at that local tag:
-
-  ```
-  docker build -f Dockerfile.base -t ama-base:local .
-  docker build --build-arg MAKEMKV_ACCEPT_EULA=yes \
-               --build-arg AMA_BASE_IMAGE=ama-base:local \
-               -t ama:latest .
-  ```
+To build locally instead of pulling — e.g. to bundle extra Tesseract
+languages — run `docker build -t ama:latest .` and set `image: ama:latest` in
+your compose file.
 
 A ready-to-edit compose file lives at
 [`docker-compose.example.yml`](../docker-compose.example.yml) in the repo
@@ -124,26 +118,13 @@ recursively `chown`ed, since that is normally a large volume and would slow
 every start down. Set `PUID`/`PGID` to match whatever already owns the
 library on the host instead of relying on AMA to fix it up.
 
-Then `docker compose build && docker compose up -d`, or without compose:
-
-```
-docker build --build-arg MAKEMKV_ACCEPT_EULA=yes -t ama:latest .
-```
+Then `docker compose pull && docker compose up -d`.
 
 ### Build Arguments
 
-**Top-level `Dockerfile`:**
-
 | Arg | Default | Purpose |
 |---|---|---|
-| `AMA_BASE_IMAGE` | `ghcr.io/sarumont/ama-base:latest` | Base image the final image is layered on. Point at a locally built `ama-base:local` to build fully from scratch |
-| `MAKEMKV_ACCEPT_EULA` | `no` | Must be `yes`; the build fails otherwise |
 | `MAKEMKV_VERSION` | `2.0.0` | MakeMKV beta builds expire ~60 days after release — bump this and rebuild when `makemkvcon` reports an expired version |
-
-**`Dockerfile.base` (only needed if building `ama-base` yourself):**
-
-| Arg | Default | Purpose |
-|---|---|---|
 | `TESSERACT_LANGS` | `eng osd fra deu spa ita jpn` | Tesseract language packs bundled into the image |
 | `PGSRIP_VERSION` | `0.1.12` | pgsrip release used for PGS → SRT |
 | `WHIPPER_VERSION` | `0.10.0-5+b3` | Exact installable Debian *binary* package version of whipper (not just the source version — a binNMU rebuild can append `+bN`). Pinned rather than a bare `apt-get install whipper` for reproducibility and to match the whipper 0.10.0 output shape `internal/testutil/testdata/examples/whipper/` fixtures assume (#9) |
@@ -155,7 +136,6 @@ extra [Debian `tesseract-ocr-<code>`](https://packages.debian.org/trixie/tessera
 packs appended:
 
 ```
-docker build --build-arg MAKEMKV_ACCEPT_EULA=yes \
-             --build-arg TESSERACT_LANGS="eng osd fra deu spa ita jpn nld swe" \
+docker build --build-arg TESSERACT_LANGS="eng osd fra deu spa ita jpn nld swe" \
              -t ama:latest .
 ```

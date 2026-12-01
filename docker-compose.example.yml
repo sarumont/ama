@@ -9,22 +9,16 @@
 #     MAKEMKV_KEY=...
 #     TMDB_API_KEY=...
 #     EOF
-#     docker compose build && docker compose up -d
+#     docker compose pull && docker compose up -d
 #
-# The image is always built locally (MakeMKV is not redistributable), so
-# `build` below accepts the MakeMKV EULA (https://www.makemkv.com/eula/) on
-# your behalf — only keep it if you accept it. See docs/CONFIG.md
-# ("Docker Compose Example") for build args and the from-scratch build path.
+# AMA_MAKEMKV_ACCEPT_EULA below accepts the MakeMKV EULA
+# (https://www.makemkv.com/eula/) — only keep it if you accept it. Without
+# it, CD ripping works but Blu-ray ripping is disabled. See docs/CONFIG.md
+# ("Docker Compose Example") for building the image locally instead.
 
 services:
   ama:
-    image: ghcr.io/sarumont/ama:latest   # built locally, never published —
-                                          # `docker compose pull` needs
-                                          # --ignore-buildable
-    build:
-      context: .
-      args:
-        MAKEMKV_ACCEPT_EULA: "yes"
+    image: ghcr.io/sarumont/ama:latest
     init: true          # let Docker inject tini as PID 1 for signal/zombie handling
     restart: unless-stopped
     devices:
@@ -43,6 +37,7 @@ services:
       - ./ama.yaml:/config/ama.yaml
     environment:
       AMA_CONFIG: /config/ama.yaml
+      AMA_MAKEMKV_ACCEPT_EULA: "yes"       # see header
       AMA_MAKEMKV_KEY: "${MAKEMKV_KEY}"    # from .env
       AMA_TMDB_API_KEY: "${TMDB_API_KEY}"  # from .env
       AMA_WEB_PORT: "8080"  # keep in sync with the container port below;
