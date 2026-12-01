@@ -73,6 +73,11 @@ AMA_OUTPUT_MOVIES=/media/movies
 AMA_WEB_PORT=9090
 ```
 
+`AMA_MAKEMKV_ACCEPT_EULA=yes` looks like one of these but is not a config
+value: it is read only by the container's `docker-entrypoint.sh` (see
+[Docker Compose Example](#docker-compose-example)) and has no `ama.yaml`
+equivalent.
+
 ## Docker Compose Example
 
 CI publishes the full image, with MakeMKV, as **`ghcr.io/sarumont/ama`**
@@ -85,7 +90,7 @@ plus MakeMKV layered on top by the top-level `Dockerfile`.
 EULA, as the EULA's redistribution clause permits (see the `Dockerfile`
 header). Using it is still your call: `makemkvcon` is only put on `PATH` when
 you set `AMA_MAKEMKV_ACCEPT_EULA=yes`, after reading the EULA
-(`/usr/local/share/doc/makemkv/EULA` in the image, or
+(`/opt/makemkv/share/doc/makemkv/EULA` in the image, or
 <https://www.makemkv.com/eula/>). Without it the container runs normally and
 CD ripping works, but Blu-ray ripping is disabled (startup logs say so).
 

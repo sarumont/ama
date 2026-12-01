@@ -13,12 +13,12 @@
 # for a distribution-specific package "as long as program files and this
 # license remain unchanged". makemkv-bin ships a prebuilt makemkvcon that is
 # installed byte-for-byte unchanged, and the EULA text is shipped at
-# /usr/local/share/doc/makemkv/EULA — the same approach as Flathub's and
+# /opt/makemkv/share/doc/makemkv/EULA — the same approach as Flathub's and
 # automatic-ripping-machine's MakeMKV packages.
 #
-# Each *user* still accepts the EULA, at container run time:
-# docker-entrypoint.sh only puts makemkvcon (installed off PATH, in
-# /opt/makemkv/bin) on PATH when AMA_MAKEMKV_ACCEPT_EULA=yes. Without it the
+# Each *user* still accepts the EULA, at container run time: MakeMKV is
+# installed under /opt/makemkv, off PATH, and docker-entrypoint.sh only adds
+# /opt/makemkv/bin to PATH when AMA_MAKEMKV_ACCEPT_EULA=yes. Without it the
 # container still runs — CD ripping works — but Blu-ray ripping is disabled.
 #
 # To build locally instead of pulling (by default this pulls
@@ -96,10 +96,11 @@ RUN set -eux; \
 # acceptance is the *user's*, enforced at run time (see header) — and only
 # copies the prebuilt makemkvcon + data files; nothing in it is compiled.
 #
-# makemkvcon is then moved (unchanged) to /opt/makemkv/bin so it is off PATH
-# until the runtime EULA gate adds it; it still finds its data files via the
-# absolute /usr/local/share/MakeMKV fallback compiled into it. The EULA text
-# ships alongside, as its redistribution clause requires.
+# Both install under their own prefix, /opt/makemkv, in upstream's normal
+# bin/lib/share layout — so makemkvcon finds its helpers (mmgplsrv, ...) and
+# data (../share/MakeMKV) exactly as on any other install, while staying off
+# PATH until the runtime EULA gate adds /opt/makemkv/bin. The EULA text ships
+# alongside, as its redistribution clause requires.
 RUN set -eux; \
     for ball in makemkv-oss makemkv-bin; do \
         tarball="${ball}-${MAKEMKV_VERSION}.tar.gz"; \
@@ -114,24 +115,22 @@ RUN set -eux; \
         ( \
             cd "$ball"; \
             if [ -f configure ]; then \
-                ./configure --prefix=/usr/local --disable-gui; \
+                ./configure --prefix=/opt/makemkv --disable-gui; \
             else \
                 mkdir -p tmp; \
                 echo accepted > tmp/eula_accepted; \
-                install -Dm644 src/eula_en_linux.txt /out/usr/local/share/doc/makemkv/EULA; \
+                install -Dm644 src/eula_en_linux.txt /out/opt/makemkv/share/doc/makemkv/EULA; \
             fi; \
-            make -j"$(nproc)" PREFIX=/usr/local; \
-            make install PREFIX=/usr/local DESTDIR=/out; \
+            make -j"$(nproc)" PREFIX=/opt/makemkv; \
+            make install PREFIX=/opt/makemkv DESTDIR=/out; \
         ); \
         rm -rf "$ball"; \
     done; \
     rm -f sha256sums.txt; \
-    install -d /out/opt/makemkv/bin; \
-    mv /out/usr/local/bin/makemkvcon /out/opt/makemkv/bin/makemkvcon; \
-    rm /out/usr/local/bin/sdftool; \
     test -x /out/opt/makemkv/bin/makemkvcon; \
-    test -f /out/usr/local/share/doc/makemkv/EULA; \
-    test -f /out/usr/local/lib/libmakemkv.so.1
+    test -f /out/opt/makemkv/share/MakeMKV/appdata.tar; \
+    test -f /out/opt/makemkv/share/doc/makemkv/EULA; \
+    test -f /out/opt/makemkv/lib/libmakemkv.so.1
 
 
 ###############################################################################
@@ -163,8 +162,8 @@ RUN set -eux; \
         zlib1g; \
     rm -rf /var/lib/apt/lists/*
 
-# mmgplsrv, mmccextr, libmakemkv/libdriveio/libmmbd, the MakeMKV appdata and
-# EULA, built in stage 1 — plus makemkvcon itself, off PATH in /opt/makemkv.
-COPY --from=makemkv-builder /out/usr/local/ /usr/local/
+# makemkvcon, mmgplsrv, mmccextr, libmakemkv/libdriveio/libmmbd, the MakeMKV
+# appdata and EULA, built in stage 1. The libraries go on the loader path
+# unconditionally (they're inert on their own); only bin/ is EULA-gated.
 COPY --from=makemkv-builder /out/opt/makemkv/ /opt/makemkv/
-RUN ldconfig
+RUN echo /opt/makemkv/lib > /etc/ld.so.conf.d/makemkv.conf && ldconfig

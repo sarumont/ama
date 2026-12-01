@@ -22,7 +22,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only supersede PR runs: cancelling a main run mid-publish could leave
+  # ama-base:latest and ama:latest built from different commits.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -84,7 +86,7 @@ jobs:
           set -eux
           docker run --rm ama:ci sh -c '
             set -eu
-            test -f /usr/local/share/doc/makemkv/EULA
+            test -f /opt/makemkv/share/doc/makemkv/EULA
             if command -v makemkvcon >/dev/null; then
               echo "ERROR: makemkvcon on PATH without AMA_MAKEMKV_ACCEPT_EULA=yes" >&2
               exit 1
@@ -96,6 +98,12 @@ jobs:
             timeout 60 makemkvcon -r info disc:9999 > /tmp/out || true
             cat /tmp/out
             grep -q "^MSG:" /tmp/out
+            # An expired pin or an oss/bin library mismatch still prints MSG
+            # lines, so fail on those messages explicitly.
+            if grep -E "application version is too old|External DLL" /tmp/out; then
+              echo "ERROR: makemkvcon reports an expired version or library mismatch" >&2
+              exit 1
+            fi
           '
 
   publish:

@@ -34,7 +34,7 @@ if [ -x /opt/makemkv/bin/makemkvcon ]; then
         export PATH
     else
         echo "ama: MakeMKV EULA not accepted — Blu-ray ripping disabled." >&2
-        echo "     Read /usr/local/share/doc/makemkv/EULA, then set AMA_MAKEMKV_ACCEPT_EULA=yes." >&2
+        echo "     Read /opt/makemkv/share/doc/makemkv/EULA, then set AMA_MAKEMKV_ACCEPT_EULA=yes." >&2
     fi
 fi
 
