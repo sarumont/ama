@@ -17,7 +17,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Only supersede PR runs, never a main run mid-publish.
+  # Supersede PR runs; main runs queue instead of cancelling a push in progress
+  # (GitHub may still drop an older *pending* main run in favour of a newer one).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
