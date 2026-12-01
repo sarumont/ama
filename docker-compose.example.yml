@@ -18,7 +18,9 @@
 
 services:
   ama:
-    image: ama:latest
+    image: ghcr.io/sarumont/ama:latest   # built locally, never published —
+                                          # `docker compose pull` needs
+                                          # --ignore-buildable
     build:
       context: .
       args:
