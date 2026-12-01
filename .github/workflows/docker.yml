@@ -1,16 +1,11 @@
 name: Docker
 
-# Builds ama-base (Dockerfile.base) and the full ama image (Dockerfile:
-# ama-base + MakeMKV, see its header for the MakeMKV redistribution basis).
-#
-# - build runs on every PR/push, build only: ama-base, then the full image on
-#   top of it, each smoke-tested, to catch Dockerfile regressions before merge.
-# - publish runs only on push to main and pushes both to GHCR —
-#   ghcr.io/sarumont/ama-base and ghcr.io/sarumont/ama — tagged with the
-#   commit SHA and `latest`. The full image is built FROM the ama-base pushed
-#   in the same run (by SHA), never a stale `latest`.
-#   Uses the ambient GITHUB_TOKEN — no new secrets required (see
-#   `permissions:` below and https://docs.github.com/en/actions/publishing-packages/publishing-docker-images).
+# Builds the ama image (Dockerfile; see its header for the MakeMKV
+# redistribution basis) and smoke-tests it on every PR/push. On push to main
+# the same, already-tested image is pushed to ghcr.io/sarumont/ama, tagged
+# with the commit SHA and `latest`. Uses the ambient GITHUB_TOKEN — no new
+# secrets required (see `permissions:` below and
+# https://docs.github.com/en/actions/publishing-packages/publishing-docker-images).
 
 on:
   push:
@@ -22,50 +17,24 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Only supersede PR runs: cancelling a main run mid-publish could leave
-  # ama-base:latest and ama:latest built from different commits.
+  # Only supersede PR runs, never a main run mid-publish.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    name: build ama-base + ama (no push)
+  image:
+    name: build + smoke test ama image (push on main)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # The `docker` driver builds straight into the runner's image store, so
-      # the full image's FROM can resolve the ama-base:ci built just above it
-      # without a registry.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with:
-          driver: docker
-
-      - name: Build ama-base
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile.base
-          push: false
-          load: true
-          tags: ama-base:ci
-
-      # Enforces the #52 acceptance criteria that were previously only
-      # asserted in prose: ama-base must contain no MakeMKV binary, and must
-      # actually contain everything else the pipeline shells out to.
-      - name: Smoke test ama-base image
-        run: |
-          docker run --rm ama-base:ci sh -c '
-            set -eu
-            if command -v makemkvcon >/dev/null || [ -e /opt/makemkv ]; then
-              echo "ERROR: makemkvcon must not be present in ama-base" >&2
-              exit 1
-            fi
-            for bin in ama ffmpeg ffprobe mkvmerge mkvpropedit tesseract whipper pgsrip; do
-              command -v "$bin" >/dev/null || { echo "ERROR: $bin missing from ama-base" >&2; exit 1; }
-            done
-          '
 
       - name: Build ama
         uses: docker/build-push-action@v6
@@ -74,18 +43,22 @@ jobs:
           file: Dockerfile
           push: false
           load: true
-          build-args: AMA_BASE_IMAGE=ama-base:ci
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           tags: ama:ci
 
       # Runs through docker-entrypoint.sh, so this exercises the runtime
-      # MakeMKV EULA gate (#64): makemkvcon is on PATH only when
-      # AMA_MAKEMKV_ACCEPT_EULA=yes, the EULA text ships in the image, and
-      # makemkvcon actually loads its libraries and runs.
+      # MakeMKV EULA gate (#64): every tool the pipeline shells out to is
+      # present, makemkvcon is on PATH only when AMA_MAKEMKV_ACCEPT_EULA=yes,
+      # the EULA text ships in the image, and makemkvcon actually loads its
+      # libraries and runs.
       - name: Smoke test ama image
         run: |
           set -eux
           docker run --rm ama:ci sh -c '
             set -eu
+            for bin in ama ffmpeg ffprobe mkvmerge mkvpropedit tesseract whipper pgsrip; do
+              command -v "$bin" >/dev/null || { echo "ERROR: $bin missing from image" >&2; exit 1; }
+            done
             test -f /opt/makemkv/share/doc/makemkv/EULA
             if command -v makemkvcon >/dev/null; then
               echo "ERROR: makemkvcon on PATH without AMA_MAKEMKV_ACCEPT_EULA=yes" >&2
@@ -106,46 +79,21 @@ jobs:
             fi
           '
 
-  publish:
-    name: publish ama-base + ama to GHCR
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
       - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push ama-base
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile.base
-          push: true
-          tags: |
-            ghcr.io/sarumont/ama-base:${{ github.sha }}
-            ghcr.io/sarumont/ama-base:latest
-
-      - name: Build and push ama
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile
-          push: true
-          build-args: AMA_BASE_IMAGE=ghcr.io/sarumont/ama-base:${{ github.sha }}
-          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          tags: |
-            ghcr.io/sarumont/ama:${{ github.sha }}
-            ghcr.io/sarumont/ama:latest
+      - name: Push ama
+        if: env.PUBLISH == 'true'
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -eux
+          for tag in "$SHA" latest; do
+            docker tag ama:ci "ghcr.io/sarumont/ama:$tag"
+            docker push "ghcr.io/sarumont/ama:$tag"
+          done

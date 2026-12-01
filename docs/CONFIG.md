@@ -80,11 +80,10 @@ equivalent.
 
 ## Docker Compose Example
 
-CI publishes the full image, with MakeMKV, as **`ghcr.io/sarumont/ama`**
-(tagged `latest` and the commit SHA) on every merge to `main` — see
-`.github/workflows/docker.yml`. It is `ghcr.io/sarumont/ama-base` (whipper,
-ffmpeg, mkvtoolnix, tesseract, pgsrip, the `ama` binary; `Dockerfile.base`)
-plus MakeMKV layered on top by the top-level `Dockerfile`.
+CI publishes the image — the `ama` binary plus MakeMKV, whipper, ffmpeg,
+mkvtoolnix, tesseract and pgsrip — as **`ghcr.io/sarumont/ama`** (tagged
+`latest` and the commit SHA) on every merge to `main`; see `Dockerfile` and
+`.github/workflows/docker.yml`.
 
 **MakeMKV EULA.** MakeMKV ships in the image unmodified, together with its
 EULA, as the EULA's redistribution clause permits (see the `Dockerfile`
@@ -95,13 +94,8 @@ you set `AMA_MAKEMKV_ACCEPT_EULA=yes`, after reading the EULA
 CD ripping works, but Blu-ray ripping is disabled (startup logs say so).
 
 To build locally instead of pulling — e.g. to bundle extra Tesseract
-languages — `docker build -t ama:latest .` pulls `ama-base` for its base
-layer. To build everything from scratch without trusting the published base:
-
-```
-docker build -f Dockerfile.base -t ama-base:local .
-docker build --build-arg AMA_BASE_IMAGE=ama-base:local -t ama:latest .
-```
+languages — run `docker build -t ama:latest .` and set `image: ama:latest` in
+your compose file.
 
 A ready-to-edit compose file lives at
 [`docker-compose.example.yml`](../docker-compose.example.yml) in the repo
@@ -128,17 +122,9 @@ Then `docker compose pull && docker compose up -d`.
 
 ### Build Arguments
 
-**Top-level `Dockerfile`:**
-
 | Arg | Default | Purpose |
 |---|---|---|
-| `AMA_BASE_IMAGE` | `ghcr.io/sarumont/ama-base:latest` | Base image the final image is layered on. Point at a locally built `ama-base:local` to build fully from scratch |
 | `MAKEMKV_VERSION` | `2.0.0` | MakeMKV beta builds expire ~60 days after release — bump this and rebuild when `makemkvcon` reports an expired version |
-
-**`Dockerfile.base` (only needed if building `ama-base` yourself):**
-
-| Arg | Default | Purpose |
-|---|---|---|
 | `TESSERACT_LANGS` | `eng osd fra deu spa ita jpn` | Tesseract language packs bundled into the image |
 | `PGSRIP_VERSION` | `0.1.12` | pgsrip release used for PGS → SRT |
 | `WHIPPER_VERSION` | `0.10.0-5+b3` | Exact installable Debian *binary* package version of whipper (not just the source version — a binNMU rebuild can append `+bN`). Pinned rather than a bare `apt-get install whipper` for reproducibility and to match the whipper 0.10.0 output shape `internal/testutil/testdata/examples/whipper/` fixtures assume (#9) |
@@ -150,8 +136,6 @@ extra [Debian `tesseract-ocr-<code>`](https://packages.debian.org/trixie/tessera
 packs appended:
 
 ```
-docker build -f Dockerfile.base \
-             --build-arg TESSERACT_LANGS="eng osd fra deu spa ita jpn nld swe" \
-             -t ama-base:local .
-docker build --build-arg AMA_BASE_IMAGE=ama-base:local -t ama:latest .
+docker build --build-arg TESSERACT_LANGS="eng osd fra deu spa ita jpn nld swe" \
+             -t ama:latest .
 ```

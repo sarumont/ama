@@ -44,8 +44,7 @@ the pipeline needs:
   older versions reject them and every mux fails)
 
 Building this container image is itself a project deliverable. CI publishes
-it as `ghcr.io/sarumont/ama` (and the MakeMKV-free `ghcr.io/sarumont/ama-base`
-it is layered on). MakeMKV ships unmodified with its EULA, as its license
+it as `ghcr.io/sarumont/ama`. MakeMKV ships unmodified with its EULA, as its license
 permits; each user accepts the EULA at run time by setting
 `AMA_MAKEMKV_ACCEPT_EULA=yes` — without it, Blu-ray ripping is disabled. See
 [docs/CONFIG.md](docs/CONFIG.md) for running it and for building locally.
