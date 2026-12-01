@@ -1,30 +1,35 @@
 # syntax=docker/dockerfile:1
 
-# AMA — Automated Media Archiver — local image (adds MakeMKV)
+# AMA — Automated Media Archiver — full image (ama-base + MakeMKV)
 #
 # This image bundles every external tool the pipeline shells out to:
 # makemkvcon, whipper, ffmpeg/ffprobe, mkvmerge/mkvpropedit, tesseract and
-# pgsrip. Everything except MakeMKV lives in the publishable `ama-base`
-# image (Dockerfile.base, published to ghcr.io/sarumont/ama-base by
-# .github/workflows/docker.yml) — this file only adds MakeMKV on top of it.
+# pgsrip. Everything except MakeMKV lives in `ama-base` (Dockerfile.base);
+# this file only adds MakeMKV on top of it. CI builds both and publishes this
+# one as ghcr.io/sarumont/ama (.github/workflows/docker.yml).
 #
-# IMPORTANT — the *image this file produces* cannot be published to a public
-# registry. MakeMKV's binary package (makemkv-bin) is not freely
-# redistributable, so MakeMKV is downloaded and built *at image build time*
-# and every user builds their own final image locally. Building requires
-# accepting the MakeMKV EULA:
+# MakeMKV redistribution (#62): the MakeMKV EULA allows redistributing the
+# Software "in its original unmodified form" and repackaging its Linux part
+# for a distribution-specific package "as long as program files and this
+# license remain unchanged". makemkv-bin ships a prebuilt makemkvcon that is
+# installed byte-for-byte unchanged, and the EULA text is shipped at
+# /usr/local/share/doc/makemkv/EULA — the same approach as Flathub's and
+# automatic-ripping-machine's MakeMKV packages.
 #
-#     docker build --build-arg MAKEMKV_ACCEPT_EULA=yes -t ama:latest .
+# Each *user* still accepts the EULA, at container run time:
+# docker-entrypoint.sh only puts makemkvcon (installed off PATH, in
+# /opt/makemkv/bin) on PATH when AMA_MAKEMKV_ACCEPT_EULA=yes. Without it the
+# container still runs — CD ripping works — but Blu-ray ripping is disabled.
 #
-# By default this pulls `ghcr.io/sarumont/ama-base:latest` for the FROM in
-# stage 2 below. To build fully offline / from scratch instead — e.g. if you
-# don't want to trust the published base — build ama-base yourself first and
-# point at it locally:
+# To build locally instead of pulling (by default this pulls
+# `ghcr.io/sarumont/ama-base:latest` for the FROM in stage 2):
+#
+#     docker build -t ama:latest .
+#
+# or fully from scratch, without trusting the published base:
 #
 #     docker build -f Dockerfile.base -t ama-base:local .
-#     docker build --build-arg MAKEMKV_ACCEPT_EULA=yes \
-#                  --build-arg AMA_BASE_IMAGE=ama-base:local \
-#                  -t ama:latest .
+#     docker build --build-arg AMA_BASE_IMAGE=ama-base:local -t ama:latest .
 #
 # The MakeMKV license key is NEVER baked into the image; it is supplied at
 # runtime via AMA_MAKEMKV_KEY (see docs/CONFIG.md).
@@ -55,19 +60,6 @@ ARG MAKEMKV_VERSION=2.0.0
 
 # "MakeMKV (signature) <support@makemkv.com>"
 ARG MAKEMKV_GPG_KEY=2ECF23305F1FC0B32001673394E3083A18042697
-
-# Building makemkv-bin requires accepting the MakeMKV EULA. There is no way to
-# do that on the builder's behalf, so the build refuses to proceed until it is
-# passed explicitly.
-ARG MAKEMKV_ACCEPT_EULA=no
-
-RUN set -eux; \
-    if [ "$MAKEMKV_ACCEPT_EULA" != "yes" ]; then \
-        echo "ERROR: building MakeMKV requires accepting the MakeMKV EULA."; \
-        echo "       See https://www.makemkv.com/eula/ then rebuild with:"; \
-        echo "         docker build --build-arg MAKEMKV_ACCEPT_EULA=yes ..."; \
-        exit 1; \
-    fi
 
 RUN set -eux; \
     apt-get update; \
@@ -100,8 +92,14 @@ RUN set -eux; \
 
 # makemkv-oss ships an autotools build (--disable-gui keeps Qt out entirely —
 # AMA only ever drives makemkvcon). makemkv-bin has no configure; its Makefile
-# gates on an interactive EULA prompt which we satisfy with the marker file,
-# having already required MAKEMKV_ACCEPT_EULA above.
+# gates on an interactive EULA prompt which we satisfy with the marker file —
+# acceptance is the *user's*, enforced at run time (see header) — and only
+# copies the prebuilt makemkvcon + data files; nothing in it is compiled.
+#
+# makemkvcon is then moved (unchanged) to /opt/makemkv/bin so it is off PATH
+# until the runtime EULA gate adds it; it still finds its data files via the
+# absolute /usr/local/share/MakeMKV fallback compiled into it. The EULA text
+# ships alongside, as its redistribution clause requires.
 RUN set -eux; \
     for ball in makemkv-oss makemkv-bin; do \
         tarball="${ball}-${MAKEMKV_VERSION}.tar.gz"; \
@@ -120,6 +118,7 @@ RUN set -eux; \
             else \
                 mkdir -p tmp; \
                 echo accepted > tmp/eula_accepted; \
+                install -Dm644 src/eula_en_linux.txt /out/usr/local/share/doc/makemkv/EULA; \
             fi; \
             make -j"$(nproc)" PREFIX=/usr/local; \
             make install PREFIX=/usr/local DESTDIR=/out; \
@@ -127,7 +126,11 @@ RUN set -eux; \
         rm -rf "$ball"; \
     done; \
     rm -f sha256sums.txt; \
-    test -x /out/usr/local/bin/makemkvcon; \
+    install -d /out/opt/makemkv/bin; \
+    mv /out/usr/local/bin/makemkvcon /out/opt/makemkv/bin/makemkvcon; \
+    rm /out/usr/local/bin/sdftool; \
+    test -x /out/opt/makemkv/bin/makemkvcon; \
+    test -f /out/usr/local/share/doc/makemkv/EULA; \
     test -f /out/usr/local/lib/libmakemkv.so.1
 
 
@@ -160,7 +163,8 @@ RUN set -eux; \
         zlib1g; \
     rm -rf /var/lib/apt/lists/*
 
-# makemkvcon, mmgplsrv, mmccextr, libmakemkv/libdriveio/libmmbd and the
-# MakeMKV appdata, built in stage 1.
+# mmgplsrv, mmccextr, libmakemkv/libdriveio/libmmbd, the MakeMKV appdata and
+# EULA, built in stage 1 — plus makemkvcon itself, off PATH in /opt/makemkv.
 COPY --from=makemkv-builder /out/usr/local/ /usr/local/
+COPY --from=makemkv-builder /out/opt/makemkv/ /opt/makemkv/
 RUN ldconfig

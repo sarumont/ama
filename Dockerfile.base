@@ -1,23 +1,20 @@
 # syntax=docker/dockerfile:1
 
-# AMA — Automated Media Archiver — publishable base image
+# AMA — Automated Media Archiver — base image
 #
-# This is the "everything except MakeMKV" half of the split described in the
-# Dockerfile's own header comment: whipper, ffmpeg/ffprobe, mkvmerge/
-# mkvpropedit, tesseract, pgsrip, and the compiled `ama` binary are all
-# freely redistributable, so this image (unlike the full local build) can be
-# published to a registry. It is built and pushed to `ghcr.io/sarumont/ama-base`
-# by .github/workflows/docker.yml on every merge to main.
+# The "everything except MakeMKV" half of the image: whipper, ffmpeg/ffprobe,
+# mkvmerge/mkvpropedit, tesseract, pgsrip, and the compiled `ama` binary. It
+# is built and pushed to `ghcr.io/sarumont/ama-base` by
+# .github/workflows/docker.yml on every merge to main.
 #
 # Two-file shape: this file builds `ama-base`. The top-level `Dockerfile`
 # adds MakeMKV on top of it (`FROM ghcr.io/sarumont/ama-base:...`) to produce
-# the full local image — see that file's header for why MakeMKV can't live
-# here. Build this file directly only to produce `ama-base` itself:
+# the full image, published as `ghcr.io/sarumont/ama`. Build this file
+# directly only to produce `ama-base` itself:
 #
 #     docker build -f Dockerfile.base -t ama-base:local .
 #
-# Most users don't need to: `docker build` on the top-level Dockerfile pulls
-# a published ama-base automatically. See docs/CONFIG.md.
+# Most users don't need to: pull ghcr.io/sarumont/ama. See docs/CONFIG.md.
 
 
 ###############################################################################

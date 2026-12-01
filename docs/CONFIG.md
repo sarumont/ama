@@ -75,33 +75,28 @@ AMA_WEB_PORT=9090
 
 ## Docker Compose Example
 
-The final image (`ama:latest`, with MakeMKV) is **always built locally, never
-pulled**. MakeMKV's binary package is not freely redistributable, so the
-top-level `Dockerfile` downloads and compiles MakeMKV at build time and no
-image with MakeMKV in it is published anywhere. The build therefore requires
-you to accept the [MakeMKV EULA](https://www.makemkv.com/eula/) explicitly
-via a build arg.
+CI publishes the full image, with MakeMKV, as **`ghcr.io/sarumont/ama`**
+(tagged `latest` and the commit SHA) on every merge to `main` — see
+`.github/workflows/docker.yml`. It is `ghcr.io/sarumont/ama-base` (whipper,
+ffmpeg, mkvtoolnix, tesseract, pgsrip, the `ama` binary; `Dockerfile.base`)
+plus MakeMKV layered on top by the top-level `Dockerfile`.
 
-Everything *except* MakeMKV — whipper, ffmpeg, mkvtoolnix, tesseract, pgsrip,
-the compiled `ama` binary — lives in a separate, publishable `ama-base` image
-that CI builds and pushes to `ghcr.io/sarumont/ama-base` on every merge to
-`main` (see `.github/workflows/docker.yml` and `Dockerfile.base`'s header
-comment). The top-level `Dockerfile` layers MakeMKV on top of it. Two ways to
-build:
+**MakeMKV EULA.** MakeMKV ships in the image unmodified, together with its
+EULA, as the EULA's redistribution clause permits (see the `Dockerfile`
+header). Using it is still your call: `makemkvcon` is only put on `PATH` when
+you set `AMA_MAKEMKV_ACCEPT_EULA=yes`, after reading the EULA
+(`/usr/local/share/doc/makemkv/EULA` in the image, or
+<https://www.makemkv.com/eula/>). Without it the container runs normally and
+CD ripping works, but Blu-ray ripping is disabled (startup logs say so).
 
-- **Pull `ama-base`, build MakeMKV locally (default, fast).** The plain
-  `docker build` below pulls `ghcr.io/sarumont/ama-base:latest` for its base
-  layer and only compiles MakeMKV itself.
-- **Build everything from scratch, including `ama-base` (fully
-  offline-auditable).** For anyone who doesn't want to trust the published
-  base, build it yourself first and point the final build at that local tag:
+To build locally instead of pulling — e.g. to bundle extra Tesseract
+languages — `docker build -t ama:latest .` pulls `ama-base` for its base
+layer. To build everything from scratch without trusting the published base:
 
-  ```
-  docker build -f Dockerfile.base -t ama-base:local .
-  docker build --build-arg MAKEMKV_ACCEPT_EULA=yes \
-               --build-arg AMA_BASE_IMAGE=ama-base:local \
-               -t ama:latest .
-  ```
+```
+docker build -f Dockerfile.base -t ama-base:local .
+docker build --build-arg AMA_BASE_IMAGE=ama-base:local -t ama:latest .
+```
 
 A ready-to-edit compose file lives at
 [`docker-compose.example.yml`](../docker-compose.example.yml) in the repo
@@ -124,11 +119,7 @@ recursively `chown`ed, since that is normally a large volume and would slow
 every start down. Set `PUID`/`PGID` to match whatever already owns the
 library on the host instead of relying on AMA to fix it up.
 
-Then `docker compose build && docker compose up -d`, or without compose:
-
-```
-docker build --build-arg MAKEMKV_ACCEPT_EULA=yes -t ama:latest .
-```
+Then `docker compose pull && docker compose up -d`.
 
 ### Build Arguments
 
@@ -137,7 +128,6 @@ docker build --build-arg MAKEMKV_ACCEPT_EULA=yes -t ama:latest .
 | Arg | Default | Purpose |
 |---|---|---|
 | `AMA_BASE_IMAGE` | `ghcr.io/sarumont/ama-base:latest` | Base image the final image is layered on. Point at a locally built `ama-base:local` to build fully from scratch |
-| `MAKEMKV_ACCEPT_EULA` | `no` | Must be `yes`; the build fails otherwise |
 | `MAKEMKV_VERSION` | `2.0.0` | MakeMKV beta builds expire ~60 days after release — bump this and rebuild when `makemkvcon` reports an expired version |
 
 **`Dockerfile.base` (only needed if building `ama-base` yourself):**
@@ -155,7 +145,8 @@ extra [Debian `tesseract-ocr-<code>`](https://packages.debian.org/trixie/tessera
 packs appended:
 
 ```
-docker build --build-arg MAKEMKV_ACCEPT_EULA=yes \
+docker build -f Dockerfile.base \
              --build-arg TESSERACT_LANGS="eng osd fra deu spa ita jpn nld swe" \
-             -t ama:latest .
+             -t ama-base:local .
+docker build --build-arg AMA_BASE_IMAGE=ama-base:local -t ama:latest .
 ```
