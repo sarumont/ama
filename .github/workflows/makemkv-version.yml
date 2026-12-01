@@ -9,6 +9,9 @@ name: MakeMKV version
 # lists a Linux makemkv-bin tarball, and if it differs from the pin open (or
 # update) a PR bumping Dockerfile + docs/CONFIG.md. Never merges.
 #
+# Requires repo Settings → Actions → General → "Allow GitHub Actions to create
+# and approve pull requests", or the PR step fails.
+#
 # Note: a PR opened with the ambient GITHUB_TOKEN does not trigger other
 # workflows, so the Docker build won't run on it automatically — close and
 # reopen the PR (or push to it) to kick CI.
@@ -37,11 +40,16 @@ jobs:
             | grep -oE 'makemkv-sha-[0-9]+(\.[0-9]+)+\.txt' \
             | sed -E 's/^makemkv-sha-(.*)\.txt$/\1/' | sort -uV | tail -n1)"
           test -n "$latest"
-          # Only bump once the Linux tarballs are actually out.
-          curl -fsSL "https://www.makemkv.com/download/makemkv-sha-${latest}.txt" \
-            | grep -q "  makemkv-bin-${latest}[.]tar[.]gz$"
+          # Only bump once both Linux tarballs are actually out.
+          curl -fsSL "https://www.makemkv.com/download/makemkv-sha-${latest}.txt" > sums
+          grep -q "  makemkv-bin-${latest}[.]tar[.]gz$" sums
+          grep -q "  makemkv-oss-${latest}[.]tar[.]gz$" sums
           current="$(grep -oP '^ARG MAKEMKV_VERSION=\K.+' Dockerfile)"
           echo "current=$current latest=$latest"
+          # Never "bump" downwards (e.g. a pin hand-set to an unlisted beta).
+          if [ "$(printf '%s\n' "$current" "$latest" | sort -V | tail -n1)" != "$latest" ]; then
+            latest="$current"
+          fi
           echo "current=$current" >> "$GITHUB_OUTPUT"
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
 
