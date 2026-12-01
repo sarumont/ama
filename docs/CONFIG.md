@@ -138,7 +138,7 @@ docker build --build-arg MAKEMKV_ACCEPT_EULA=yes -t ama:latest .
 |---|---|---|
 | `AMA_BASE_IMAGE` | `ghcr.io/sarumont/ama-base:latest` | Base image the final image is layered on. Point at a locally built `ama-base:local` to build fully from scratch |
 | `MAKEMKV_ACCEPT_EULA` | `no` | Must be `yes`; the build fails otherwise |
-| `MAKEMKV_VERSION` | `1.18.4` | MakeMKV beta builds expire ~60 days after release — bump this and rebuild when `makemkvcon` reports an expired version |
+| `MAKEMKV_VERSION` | `2.0.0` | MakeMKV beta builds expire ~60 days after release — bump this and rebuild when `makemkvcon` reports an expired version |
 
 **`Dockerfile.base` (only needed if building `ama-base` yourself):**
 

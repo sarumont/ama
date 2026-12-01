@@ -49,7 +49,9 @@ FROM debian:trixie-slim AS makemkv-builder
 # MakeMKV beta builds stop working ~60 days after release. Bump this (and
 # rebuild) when makemkvcon starts reporting an expired version:
 #   docker build --build-arg MAKEMKV_VERSION=x.y.z ...
-ARG MAKEMKV_VERSION=1.18.4
+# makemkv.com moves superseded releases to /download/old/, so every download
+# below falls back there — an older pin keeps building after a new release.
+ARG MAKEMKV_VERSION=2.0.0
 
 # "MakeMKV (signature) <support@makemkv.com>"
 ARG MAKEMKV_GPG_KEY=2ECF23305F1FC0B32001673394E3083A18042697
@@ -87,7 +89,9 @@ WORKDIR /build
 
 # Fetch and verify the signed checksum manifest before touching any tarball.
 RUN set -eux; \
-    wget -O sha256sums.txt.sig "https://www.makemkv.com/download/makemkv-sha-${MAKEMKV_VERSION}.txt"; \
+    sums="makemkv-sha-${MAKEMKV_VERSION}.txt"; \
+    wget -O sha256sums.txt.sig "https://www.makemkv.com/download/${sums}" \
+        || wget -O sha256sums.txt.sig "https://www.makemkv.com/download/old/${sums}"; \
     GNUPGHOME="$(mktemp -d)"; export GNUPGHOME; \
     gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$MAKEMKV_GPG_KEY"; \
     gpg --batch --decrypt --output sha256sums.txt sha256sums.txt.sig; \
@@ -101,7 +105,8 @@ RUN set -eux; \
 RUN set -eux; \
     for ball in makemkv-oss makemkv-bin; do \
         tarball="${ball}-${MAKEMKV_VERSION}.tar.gz"; \
-        wget -O "$tarball" "https://www.makemkv.com/download/${tarball}"; \
+        wget -O "$tarball" "https://www.makemkv.com/download/${tarball}" \
+            || wget -O "$tarball" "https://www.makemkv.com/download/old/${tarball}"; \
         sha256="$(grep "  ${ball}-${MAKEMKV_VERSION}[.]tar[.]gz$" sha256sums.txt | cut -d' ' -f1)"; \
         test -n "$sha256"; \
         echo "${sha256}  ${tarball}" | sha256sum -c -; \
