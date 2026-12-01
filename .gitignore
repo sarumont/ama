@@ -14,3 +14,7 @@ coverage.*
 
 # Claude Code local state (agent worktrees, settings)
 /.claude/worktrees/
+
+# Local deployment (the committed reference is docker-compose.example.yml)
+/docker-compose.yml
+/.env

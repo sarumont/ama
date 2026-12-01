@@ -103,42 +103,15 @@ build:
                -t ama:latest .
   ```
 
-```yaml
-services:
-  ama:
-    image: ama:latest
-    build:
-      context: .
-      args:
-        MAKEMKV_ACCEPT_EULA: "yes"
-    init: true          # let Docker inject tini as PID 1 for signal/zombie handling
-    devices:
-      - /dev/sr0:/dev/sr0
-    group_add:
-      # GID that owns /dev/sr0 on this host — run `stat -c %g /dev/sr0` to
-      # find it. The image only bakes in the stable Debian/Ubuntu `cdrom`
-      # GID (24); every other distro allocates this dynamically per install,
-      # so it must be supplied here rather than guessed at build time.
-      - "988"
-    volumes:
-      - /media/library:/media/library
-      - /media/library/.ama-tmp:/tmp/ama   # keep in-progress rips on the
-                                            # library filesystem, not the
-                                            # container's writable layer
-      - ./ama.yaml:/config/ama.yaml
-    environment:
-      AMA_CONFIG: /config/ama.yaml
-      AMA_MAKEMKV_KEY: "${MAKEMKV_KEY}"
-      AMA_TMDB_API_KEY: "${TMDB_API_KEY}"
-      PUID: "1000"        # match the uid/gid that owns /media/library
-      PGID: "1000"        # on the host
-    ports:
-      - "8080:8080"
-```
+A ready-to-edit compose file lives at
+[`docker-compose.example.yml`](../docker-compose.example.yml) in the repo
+root. Copy it to `docker-compose.yml` (git-ignored), adjust the device, its
+owning GID, library paths and `PUID`/`PGID` for your host, and put
+`MAKEMKV_KEY` / `TMDB_API_KEY` in a `.env` file next to it.
 
 The image's `HEALTHCHECK` curls `127.0.0.1:${AMA_WEB_PORT:-8080}` — it cannot
 see a `web.port` set only in `ama.yaml`. If you change the listen port, set
-`AMA_WEB_PORT` to match (as in the environment block above) or the
+`AMA_WEB_PORT` to match (as `docker-compose.example.yml` does) or the
 healthcheck will report `unhealthy` even though the server is up.
 
 The container starts as root and `docker-entrypoint.sh` remaps the image's
