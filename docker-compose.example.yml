@@ -1,0 +1,51 @@
+# AMA — example docker-compose deployment.
+#
+# Copy and edit:
+#
+#     cp docker-compose.example.yml docker-compose.yml
+#     $EDITOR docker-compose.yml          # device, GID, paths, PUID/PGID
+#     $EDITOR ama.yaml                    # reference: docs/CONFIG.md
+#     cat > .env <<'EOF'
+#     MAKEMKV_KEY=...
+#     TMDB_API_KEY=...
+#     EOF
+#     docker compose build && docker compose up -d
+#
+# The image is always built locally (MakeMKV is not redistributable), so
+# `build` below accepts the MakeMKV EULA (https://www.makemkv.com/eula/) on
+# your behalf — only keep it if you accept it. See docs/CONFIG.md
+# ("Docker Compose Example") for build args and the from-scratch build path.
+
+services:
+  ama:
+    image: ama:latest
+    build:
+      context: .
+      args:
+        MAKEMKV_ACCEPT_EULA: "yes"
+    init: true          # let Docker inject tini as PID 1 for signal/zombie handling
+    restart: unless-stopped
+    devices:
+      - /dev/sr0:/dev/sr0   # must match disc.device in ama.yaml
+    group_add:
+      # GID that owns /dev/sr0 on this host — run `stat -c %g /dev/sr0` to
+      # find it. The image only bakes in the stable Debian/Ubuntu `cdrom`
+      # GID (24); every other distro allocates this dynamically per install,
+      # so it must be supplied here rather than guessed at build time.
+      - "988"
+    volumes:
+      - /media/library:/media/library
+      - /media/library/.ama-tmp:/tmp/ama   # keep in-progress rips on the
+                                            # library filesystem, not the
+                                            # container's writable layer
+      - ./ama.yaml:/config/ama.yaml
+    environment:
+      AMA_CONFIG: /config/ama.yaml
+      AMA_MAKEMKV_KEY: "${MAKEMKV_KEY}"    # from .env
+      AMA_TMDB_API_KEY: "${TMDB_API_KEY}"  # from .env
+      AMA_WEB_PORT: "8080"  # keep in sync with the container port below;
+                            # the healthcheck reads this, not ama.yaml
+      PUID: "1000"        # match the uid/gid that owns /media/library
+      PGID: "1000"        # on the host
+    ports:
+      - "8080:8080"

@@ -53,7 +53,9 @@ freely redistributable. `docker build` on the top-level `Dockerfile` pulls
 
 ## Configuration
 
-See [docs/CONFIG.md](docs/CONFIG.md) for full configuration reference.
+See [docs/CONFIG.md](docs/CONFIG.md) for full configuration reference, and
+[docker-compose.example.yml](docker-compose.example.yml) for a copy-and-edit
+deployment.
 
 ## License
 
