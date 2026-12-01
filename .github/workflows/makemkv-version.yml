@@ -1,0 +1,71 @@
+name: MakeMKV version
+
+# Keeps the Dockerfile's MAKEMKV_VERSION pin on the current MakeMKV release
+# (#65). makemkv.com moves superseded releases to /download/old/ and old
+# betas expire, so tracking upstream by hand doesn't scale.
+#
+# Weekly (and on demand): read the release whose signed sha256 manifest is
+# linked from https://www.makemkv.com/download/, confirm that manifest
+# lists a Linux makemkv-bin tarball, and if it differs from the pin open (or
+# update) a PR bumping Dockerfile + docs/CONFIG.md. Never merges.
+#
+# Note: a PR opened with the ambient GITHUB_TOKEN does not trigger other
+# workflows, so the Docker build won't run on it automatically — close and
+# reopen the PR (or push to it) to kick CI.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Find latest MakeMKV release
+        id: version
+        run: |
+          set -eu
+          latest="$(curl -fsSL https://www.makemkv.com/download/ \
+            | grep -oE 'makemkv-sha-[0-9]+(\.[0-9]+)+\.txt' \
+            | sed -E 's/^makemkv-sha-(.*)\.txt$/\1/' | sort -uV | tail -n1)"
+          test -n "$latest"
+          # Only bump once the Linux tarballs are actually out.
+          curl -fsSL "https://www.makemkv.com/download/makemkv-sha-${latest}.txt" \
+            | grep -q "  makemkv-bin-${latest}[.]tar[.]gz$"
+          current="$(grep -oP '^ARG MAKEMKV_VERSION=\K.+' Dockerfile)"
+          echo "current=$current latest=$latest"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Bump pin
+        if: steps.version.outputs.latest != steps.version.outputs.current
+        env:
+          CURRENT: ${{ steps.version.outputs.current }}
+          LATEST: ${{ steps.version.outputs.latest }}
+        run: |
+          set -eu
+          sed -i "s/^ARG MAKEMKV_VERSION=.*/ARG MAKEMKV_VERSION=${LATEST}/" Dockerfile
+          sed -i "s/^| \`MAKEMKV_VERSION\` | \`${CURRENT}\` |/| \`MAKEMKV_VERSION\` | \`${LATEST}\` |/" docs/CONFIG.md
+          git diff --exit-code --quiet docs/CONFIG.md && { echo "docs/CONFIG.md not updated" >&2; exit 1; }
+          git diff
+
+      - name: Open PR
+        if: steps.version.outputs.latest != steps.version.outputs.current
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: chore/makemkv-version
+          commit-message: "chore(docker): bump MakeMKV to ${{ steps.version.outputs.latest }}"
+          title: "chore(docker): bump MakeMKV to ${{ steps.version.outputs.latest }}"
+          body: |
+            Automated bump of `MAKEMKV_VERSION` from `${{ steps.version.outputs.current }}` to `${{ steps.version.outputs.latest }}` (from the signed manifest linked on https://www.makemkv.com/download/). Opened by `.github/workflows/makemkv-version.yml`.
+
+            Before merging: let the Docker workflow build + smoke-test the full image (close/reopen this PR to trigger it), and check the release notes for `makemkvcon -r` output changes that `internal/bluray` parses.
+          delete-branch: true
