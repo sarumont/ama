@@ -169,8 +169,9 @@ Four views, served via Go `html/template` + HTMX for live updates:
 | History | `/history` | Completed rips, with warnings/errors inline |
 | Rip detail | `/history/:id` | One rip's metadata, full log, and raw manifest |
 
-Each rip's log is written beside its manifest as `{base}.log` (the daemon's
-log records, teed while that rip is in flight).
+Each rip's log is written beside its manifest as `{base}.rip.txt` (the
+daemon's log records, teed while that rip is in flight). Not `.log`: released
+whipper refuses to rip into a directory holding any `*.log`.
 
 No JavaScript framework. HTMX polls `/api/status/:id` for progress updates.
 

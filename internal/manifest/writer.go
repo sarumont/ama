@@ -276,9 +276,13 @@ func Path(root string, m *Manifest) string {
 }
 
 // LogPath returns the per-rip log file that sits beside the manifest at
-// manifestPath: "{base}.manifest.json" -> "{base}.log".
+// manifestPath: "{base}.manifest.json" -> "{base}.rip.txt".
+//
+// It must not end in ".log": released whipper (<= v0.10.0) refuses to rip
+// into an output directory holding any *.log ("is a finished rip"), and a
+// CD's manifest directory is whipper's output directory.
 func LogPath(manifestPath string) string {
-	return strings.TrimSuffix(manifestPath, ".manifest.json") + ".log"
+	return strings.TrimSuffix(manifestPath, ".manifest.json") + ".rip.txt"
 }
 
 // Dir returns the directory a rip's output belongs in: "{root}/{Title} ({Year})"

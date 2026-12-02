@@ -92,6 +92,66 @@ func TestRelocateRefusesToOverwriteExistingRip(t *testing.T) {
 	}
 }
 
+func TestRelocateExistingByStatus(t *testing.T) {
+	tests := []struct {
+		status      manifest.Status
+		wantReplace bool
+	}{
+		{manifest.StatusError, true},
+		{manifest.StatusComplete, false},
+		{manifest.StatusRipping, false},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.status), func(t *testing.T) {
+			root := t.TempDir()
+
+			existing := manifest.New(manifest.DiscTypeBluRay, "/dev/sr0")
+			existing.Identification.Title = "Iron Man 3"
+			existing.Identification.Year = 2013
+			existing.Status = tt.status
+			canonicalPath := manifest.Path(root, existing)
+			if err := manifest.Write(canonicalPath, existing); err != nil {
+				t.Fatalf("writing existing manifest: %v", err)
+			}
+
+			m := manifest.New(manifest.DiscTypeBluRay, "/dev/sr0")
+			oldPath := manifest.Path(root, m)
+			if err := manifest.Write(oldPath, m); err != nil {
+				t.Fatalf("writing initial manifest: %v", err)
+			}
+			m.Identification.Title = "Iron Man 3"
+			m.Identification.Year = 2013
+
+			gotPath, err := relocate(root, m, oldPath)
+			got, rerr := manifest.Read(canonicalPath)
+			if rerr != nil {
+				t.Fatalf("reading canonical manifest: %v", rerr)
+			}
+			if tt.wantReplace {
+				if err != nil {
+					t.Fatalf("relocate: %v", err)
+				}
+				if gotPath != canonicalPath {
+					t.Errorf("relocate() path = %q, want %q", gotPath, canonicalPath)
+				}
+				if got.ID != m.ID {
+					t.Errorf("canonical manifest id = %q, want the retry's %q", got.ID, m.ID)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("relocate: want an error, got nil")
+			}
+			if gotPath != oldPath {
+				t.Errorf("relocate() path = %q, want unchanged %q", gotPath, oldPath)
+			}
+			if got.ID != existing.ID {
+				t.Errorf("existing manifest was overwritten: id = %q, want %q", got.ID, existing.ID)
+			}
+		})
+	}
+}
+
 func TestRelocateNoOpWhenPathUnchanged(t *testing.T) {
 	root := t.TempDir()
 	m := manifest.New(manifest.DiscTypeCD, "/dev/sr0")
