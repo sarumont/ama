@@ -329,7 +329,8 @@ func (c *Client) Rip(ctx context.Context, device string, release musicbrainz.Rel
 	args := []string{
 		"cd", "-d", device, "rip",
 		"-R", release.MBReleaseID,
-		// = form so a negative offset is not parsed as a flag.
+		// = form (as whipper's own error suggests) so a negative value is
+		// unambiguous to argparse.
 		"--offset=" + strconv.Itoa(offset),
 		"-O", outputRoot,
 		"--track-template", trackTemplate,

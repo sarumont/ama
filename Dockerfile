@@ -212,10 +212,6 @@ ARG WHIPPER_VERSION=0.10.0-5+b3
 # whatever whipper/ffmpeg/mkvtoolnix/tesseract need on their own:
 #   - libexpat1, libssl3t64, zlib1g: makemkvcon links against these (its
 #     builder stage installs the matching -dev/headers packages).
-#   - python3-pycdio: only for `whipper offset find`, so an operator can
-#     find a drive's read offset with `docker compose exec` instead of installing
-#     whipper on the host (see docs/CONFIG.md, disc.read_offsets). AMA's
-#     own rips take the offset from config and never need it.
 #   - default-jre-headless: MakeMKV's BD-J support (blues.jar, installed by
 #     makemkv-bin) needs a JRE. It's the single largest package pulled in by
 #     this whole image; drop it here if BD-J discs turn out not to matter.
@@ -229,7 +225,6 @@ RUN set -eux; \
         gosu \
         mkvtoolnix \
         "whipper=${WHIPPER_VERSION}" \
-        python3-pycdio \
         tesseract-ocr \
         $(for lang in $TESSERACT_LANGS; do echo "tesseract-ocr-$lang"; done) \
         python3 \

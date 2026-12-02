@@ -65,20 +65,27 @@ disc:
 Every CD drive model reads audio a fixed number of samples early or late.
 whipper needs that offset to produce bit-exact rips and meaningful
 AccurateRip results, and refuses to rip without it. AMA passes it explicitly
-from `disc.read_offsets`, keyed by device path; a CD rip on a device with no
-entry fails (and startup logs a warning). There is no environment-variable
-override — it is a map, so it lives in `ama.yaml`.
+from `disc.read_offsets`, keyed by device path — the key must match
+`disc.device` exactly (`/dev/cdrom` and `/dev/sr0` are different keys). A CD
+rip on a device with no entry fails (and startup logs a warning). There is no
+environment-variable override — it is a map, so it lives in `ama.yaml`.
 
-To find a drive's offset, put a popular, commercially pressed CD in it (one
-likely to be in the AccurateRip database) and run, from the directory holding your compose file:
+To find a drive's offset, put a popular, commercially pressed CD with at least
+3 tracks in it (one likely to be in the AccurateRip database). AMA will start
+identifying it; wait for that to finish (the rip itself will refuse without an
+offset), then run, from the directory holding your compose file:
 
 ```
 docker compose exec ama whipper offset find -d /dev/sr0
 ```
 
-`python3-pycdio`, which `offset find` needs, ships in the image, so nothing
-has to be installed on the host. Alternatively, look your drive model up in
-AccurateRip's published drive offset list. Then add it to `ama.yaml`:
+Everything `offset find` needs ships in the image (whipper's Debian package
+depends on `python3-cdio`), so nothing has to be installed on the host. Rerun
+it if the drive reports busy. Copy the number from
+`Read offset of device is: N.` — whipper also saves it to its own config,
+which AMA ignores. Alternatively, look your drive model up in AccurateRip's
+published drive offset list. Then add it to `ama.yaml` and restart AMA
+(`docker compose restart ama`); config is only read at startup:
 
 ```yaml
 disc:
