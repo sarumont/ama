@@ -55,6 +55,35 @@ disc:
   device: /dev/sr0                 # optical drive device
   poll_interval: 5                 # seconds between disc presence checks
   eject_on_complete: true
+  read_offsets:                    # per-drive sample read offset for CD rips,
+    /dev/sr0: 6                    # keyed by device path (required for CD;
+                                    # see "CD Drive Read Offset" below)
+```
+
+## CD Drive Read Offset
+
+Every CD drive model reads audio a fixed number of samples early or late.
+whipper needs that offset to produce bit-exact rips and meaningful
+AccurateRip results, and refuses to rip without it. AMA passes it explicitly
+from `disc.read_offsets`, keyed by device path; a CD rip on a device with no
+entry fails (and startup logs a warning). There is no environment-variable
+override — it is a map, so it lives in `ama.yaml`.
+
+To find a drive's offset, put a popular, commercially pressed CD in it (one
+likely to be in the AccurateRip database) and run, from the directory holding your compose file:
+
+```
+docker compose exec ama whipper offset find -d /dev/sr0
+```
+
+`python3-pycdio`, which `offset find` needs, ships in the image, so nothing
+has to be installed on the host. Alternatively, look your drive model up in
+AccurateRip's published drive offset list. Then add it to `ama.yaml`:
+
+```yaml
+disc:
+  read_offsets:
+    /dev/sr0: 6
 ```
 
 ## Environment Variable Overrides

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sarumont/ama/internal/musicbrainz"
@@ -151,6 +152,10 @@ type exitError struct{ code int }
 func (e *exitError) Error() string { return "exit error" }
 func (e *exitError) ExitCode() int { return e.code }
 
+// testOffsets uses a negative offset to cover the --offset=N form, which
+// keeps argparse from reading "-472" as a flag.
+var testOffsets = map[string]int{"/dev/sr0": -472}
+
 func testRelease() musicbrainz.Release {
 	return musicbrainz.Release{
 		MBReleaseID:      "11111111-1111-1111-1111-111111111111",
@@ -182,7 +187,7 @@ func TestRipSuccess(t *testing.T) {
 	outputRoot := t.TempDir()
 	writeLogFixture(t, outputRoot, "success.log")
 	runner := &fakeRunner{}
-	client := &Client{Runner: runner}
+	client := &Client{Runner: runner, ReadOffsets: testOffsets}
 
 	result, err := client.Rip(context.Background(), "/dev/sr0", testRelease(), outputRoot)
 	if err != nil {
@@ -198,6 +203,7 @@ func TestRipSuccess(t *testing.T) {
 	wantArgs := []string{
 		"whipper", "cd", "-d", "/dev/sr0", "rip",
 		"-R", testRelease().MBReleaseID,
+		"--offset=-472",
 		"-O", outputRoot,
 		"--track-template", trackTemplate,
 		"--disc-template", discTemplate,
@@ -225,7 +231,7 @@ func TestRipPartialSkipExit5(t *testing.T) {
 	outputRoot := t.TempDir()
 	writeLogFixture(t, outputRoot, "partial-skip.log")
 	runner := &fakeRunner{err: &exitError{code: exitPartialSkip}, stderr: []byte("some tracks were skipped")}
-	client := &Client{Runner: runner}
+	client := &Client{Runner: runner, ReadOffsets: testOffsets}
 
 	result, err := client.Rip(context.Background(), "/dev/sr0", testRelease(), outputRoot)
 	if err != nil {
@@ -239,7 +245,7 @@ func TestRipPartialSkipExit5(t *testing.T) {
 func TestRipRuntimeErrorExit1(t *testing.T) {
 	outputRoot := t.TempDir()
 	runner := &fakeRunner{err: &exitError{code: exitRuntimeError}, stderr: []byte("CRCs did not match for track 1")}
-	client := &Client{Runner: runner}
+	client := &Client{Runner: runner, ReadOffsets: testOffsets}
 
 	_, err := client.Rip(context.Background(), "/dev/sr0", testRelease(), outputRoot)
 	if err == nil {
@@ -254,7 +260,7 @@ func TestRipRuntimeErrorExit1(t *testing.T) {
 func TestRipSystemErrorExit255(t *testing.T) {
 	outputRoot := t.TempDir()
 	runner := &fakeRunner{err: &exitError{code: exitSystemError}, stderr: []byte("no musicbrainz metadata for this release")}
-	client := &Client{Runner: runner}
+	client := &Client{Runner: runner, ReadOffsets: testOffsets}
 
 	_, err := client.Rip(context.Background(), "/dev/sr0", testRelease(), outputRoot)
 	if err == nil {
@@ -262,8 +268,20 @@ func TestRipSystemErrorExit255(t *testing.T) {
 	}
 }
 
+func TestRipRequiresReadOffsetForDevice(t *testing.T) {
+	runner := &fakeRunner{}
+	client := &Client{Runner: runner, ReadOffsets: map[string]int{"/dev/sr1": 6}}
+	_, err := client.Rip(context.Background(), "/dev/sr0", testRelease(), t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), `disc.read_offsets["/dev/sr0"]`) {
+		t.Fatalf("Rip: want missing-offset error naming the device, got %v", err)
+	}
+	if runner.gotArgs != nil {
+		t.Errorf("whipper was run (%v); want refusal before invoking it", runner.gotArgs)
+	}
+}
+
 func TestRipRequiresConfirmedRelease(t *testing.T) {
-	client := &Client{Runner: &fakeRunner{}}
+	client := &Client{Runner: &fakeRunner{}, ReadOffsets: testOffsets}
 	_, err := client.Rip(context.Background(), "/dev/sr0", musicbrainz.Release{}, t.TempDir())
 	if err == nil {
 		t.Fatal("Rip: want error when release.MBReleaseID is empty, got nil")

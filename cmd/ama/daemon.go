@@ -90,6 +90,11 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	mb := musicbrainz.New(userAgent, httpClient, "")
 	cdClient := cd.NewClient(mb)
 	cdClient.Log = log
+	cdClient.ReadOffsets = cfg.Disc.ReadOffsets
+	if _, ok := cfg.Disc.ReadOffsets[cfg.Disc.Device]; !ok {
+		log.Warn("no read offset configured for drive; CD rips will fail until disc.read_offsets has an entry for it",
+			"device", cfg.Disc.Device)
+	}
 
 	d := &daemon{
 		cfg:              cfg,
