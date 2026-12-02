@@ -741,3 +741,16 @@ func readDir(t *testing.T, dir string) []string {
 	}
 	return names
 }
+
+// TestLogPathNotMatchedByWhipperLogGlob guards against whipper refusing to
+// rip: released whipper aborts when its output directory (a CD's manifest
+// directory) holds any *.log.
+func TestLogPathNotMatchedByWhipperLogGlob(t *testing.T) {
+	got := LogPath("/music/Weezer/Weezer/Weezer.manifest.json")
+	if want := "/music/Weezer/Weezer/Weezer.rip.txt"; got != want {
+		t.Errorf("LogPath = %q, want %q", got, want)
+	}
+	if ok, _ := filepath.Match("*.log", filepath.Base(got)); ok {
+		t.Errorf("LogPath %q matches *.log; whipper would refuse to rip into its directory", got)
+	}
+}
