@@ -159,13 +159,17 @@ considered complete.
 
 ## Web UI
 
-Three views, served via Go `html/template` + HTMX for live updates:
+Four views, served via Go `html/template` + HTMX for live updates:
 
 | View | Path | Purpose |
 |------|------|---------|
 | Queue | `/` | Active and pending discs, progress indicators |
 | Confirm | `/confirm/:id` | TMDB/MB candidate selection, manifest preview |
-| History | `/history` | Completed rips, warnings, manifest links |
+| History | `/history` | Completed rips, with warnings/errors inline |
+| Rip detail | `/history/:id` | One rip's metadata, full log, and raw manifest |
+
+Each rip's log is written beside its manifest as `{base}.log` (the daemon's
+log records, teed while that rip is in flight).
 
 No JavaScript framework. HTMX polls `/api/status/:id` for progress updates.
 

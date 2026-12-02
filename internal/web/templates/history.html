@@ -6,6 +6,10 @@
   Data: historyViewData (handlers.go) — CurrentPath, Rows ([]historyRow, the
   pointer fields on manifest.Manifest/.Output/.Radarr already resolved to
   display strings/bools), Truncated and Limit for the cap note.
+
+  Warnings/errors render in the row's own Details cell, clamped to a few
+  lines; the full text, log and manifest are on /history/:id
+  (history_detail.html).
 */}}
 
 {{define "title"}}History{{end}}
@@ -23,13 +27,13 @@
       <th>Status</th>
       <th>Radarr</th>
       <th>Output</th>
-      <th>Manifest</th>
+      <th>Details</th>
     </tr>
   </thead>
   <tbody>
     {{range .Rows}}
     <tr class="{{if eq .Status "error"}}row-error{{else if .Warnings}}row-warning{{end}}">
-      <td><a href="/confirm/{{.ID}}">{{.Title}}</a></td>
+      <td><a href="/history/{{.ID}}">{{.Title}}</a></td>
       <td>{{.DiscType}}</td>
       <td>{{.RippedAtDisplay}}</td>
       <td>{{template "status-badge" .Status}}{{if .Warnings}} <span class="flag">warnings</span>{{end}}</td>
@@ -45,11 +49,11 @@
         {{if .ProcessedFeature}}<br><small>processed: {{.ProcessedFeature}}</small>
         {{else if .MainFeature}}<br><small>{{.MainFeature}}</small>{{end}}
       </td>
-      <td><code>{{.ManifestPath}}</code></td>
+      <td>
+        {{if or .Warnings .Errors}}<div class="clamp">{{template "warnings" .}}</div>{{end}}
+        <a href="/history/{{.ID}}">Details</a>
+      </td>
     </tr>
-    {{if or .Warnings .Errors}}
-    <tr class="row-detail"><td colspan="7">{{template "warnings" .}}</td></tr>
-    {{end}}
     {{end}}
   </tbody>
 </table>

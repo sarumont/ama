@@ -137,6 +137,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /{$}", s.handleQueue)
 	mux.HandleFunc("GET /confirm/{id}", s.handleConfirm)
 	mux.HandleFunc("GET /history", s.handleHistory)
+	mux.HandleFunc("GET /history/{id}", s.handleHistoryDetail)
 
 	// HTMX polls this for progress updates.
 	mux.HandleFunc("GET /api/status/{id}", s.handleStatus)
