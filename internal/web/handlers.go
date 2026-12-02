@@ -826,6 +826,7 @@ type historyRow struct {
 	ID                    string
 	DiscType              string
 	Title                 string // "Title (Year)" for BD, "Artist — Album (Year)" for CD
+	DetectedAtShort       string // history table column; detail page shows full RFC3339
 	RippedAtDisplay       string
 	Status                string
 	Warnings              []string
@@ -846,6 +847,7 @@ func historyRows(entries []manifestEntry) []historyRow {
 			ID:               m.ID,
 			DiscType:         string(m.Disc.Type),
 			Status:           string(m.Status),
+			DetectedAtShort:  formatTimeShort(m.DetectedAt),
 			RippedAtDisplay:  formatTimeValue(m.RippedAt),
 			Warnings:         m.Warnings,
 			Errors:           m.Errors,
@@ -1011,6 +1013,14 @@ func formatTimeValue(t time.Time) string {
 		return "—"
 	}
 	return t.Format(time.RFC3339)
+}
+
+// formatTimeShort is a compact local-time form for table columns.
+func formatTimeShort(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return t.Local().Format("2006-01-02 15:04")
 }
 
 // humanSize renders b as a binary-prefixed size (KiB/MiB/...), matching the
