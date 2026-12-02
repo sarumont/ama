@@ -312,7 +312,9 @@ func (d *daemon) waitForConfirmation(ctx context.Context, path string) (*manifes
 // that was already archived is a legitimate scenario for a preservation
 // tool — relocate refuses to touch it rather than silently overwriting a
 // prior completed rip's manifest (and, since the caller then proceeds to
-// rip into that same directory, its media files too). The caller is
+// rip into that same directory, its media files too). The exception is a
+// prior rip whose status is error: that is a failed attempt, not an archive,
+// so a retry replaces its manifest and rips over it. The caller is
 // expected to abort the disc on any error from relocate; on every error
 // path here the returned path is still oldPath's valid, already-written
 // manifest, so the caller can record the error there.
@@ -322,7 +324,14 @@ func relocate(root string, m *manifest.Manifest, oldPath string) (newPath string
 		return oldPath, nil
 	}
 	if _, statErr := os.Stat(newPath); statErr == nil {
-		return oldPath, fmt.Errorf("manifest already exists at %s; refusing to overwrite an existing rip", newPath)
+		existing, rerr := manifest.Read(newPath)
+		if rerr != nil {
+			return oldPath, fmt.Errorf("reading existing manifest at %s: %w", newPath, rerr)
+		}
+		if existing.Status != manifest.StatusError {
+			return oldPath, fmt.Errorf("manifest already exists at %s (status %s); refusing to overwrite an existing rip", newPath, existing.Status)
+		}
+		// A failed rip is not worth preserving; let the retry replace it.
 	} else if !os.IsNotExist(statErr) {
 		return oldPath, fmt.Errorf("checking for an existing manifest at %s: %w", newPath, statErr)
 	}
