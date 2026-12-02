@@ -52,6 +52,9 @@ disc:
   device: /dev/sr1
   poll_interval: 30
   eject_on_complete: false
+  read_offsets:
+    /dev/sr1: 6
+    /dev/sr2: -472
 `
 
 // writeConfig writes contents to a temp file and returns its path.
@@ -93,7 +96,12 @@ func TestLoadYAML(t *testing.T) {
 						ForcedRatioThreshold: 0.4,
 						OCRLanguages:         []string{"eng", "fra"},
 					},
-					Disc: Disc{Device: "/dev/sr1", PollInterval: 30, EjectOnComplete: false},
+					Disc: Disc{
+						Device:          "/dev/sr1",
+						PollInterval:    30,
+						EjectOnComplete: false,
+						ReadOffsets:     map[string]int{"/dev/sr1": 6, "/dev/sr2": -472},
+					},
 				}
 			},
 		},

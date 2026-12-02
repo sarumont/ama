@@ -109,6 +109,12 @@ type Disc struct {
 	// PollInterval is the number of seconds between disc presence checks.
 	PollInterval    int  `yaml:"poll_interval"`
 	EjectOnComplete bool `yaml:"eject_on_complete"`
+	// ReadOffsets maps a drive's device path to its sample read offset,
+	// passed to whipper as --offset. Each drive model has its own offset, so
+	// this is per-device; a CD rip on a device with no entry fails rather
+	// than ripping with a wrong offset. YAML-only: there is no environment
+	// override for a map.
+	ReadOffsets map[string]int `yaml:"read_offsets"`
 }
 
 // Default returns the configuration with every documented default applied and

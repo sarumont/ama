@@ -25,7 +25,9 @@
 //   - XDG_CONFIG_HOME is pointed at a directory this package owns for every
 //     whipper invocation, so a stray host whipper.conf cannot silently
 //     re-enable prompting -- or override the drive's read offset -- through
-//     argparse's config-file-supplies-defaults mechanism.
+//     argparse's config-file-supplies-defaults mechanism. The read offset
+//     instead comes from AMA's own config (disc.read_offsets) and is always
+//     passed explicitly as --offset.
 //
 // This package deliberately does not import internal/manifest: whipper and
 // MusicBrainz are the source of the raw data, and mapping it onto the
@@ -42,6 +44,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/sarumont/ama/internal/musicbrainz"
@@ -208,6 +211,11 @@ type Client struct {
 	// Log receives non-fatal warnings, e.g. an incomplete AccurateRip
 	// verification. Nil means slog.Default().
 	Log *slog.Logger
+	// ReadOffsets maps a device path to its drive's sample read offset
+	// (config's disc.read_offsets). Rip refuses a device with no entry:
+	// AccurateRip checksums are meaningless without the right offset, and
+	// whipper itself refuses to rip without one.
+	ReadOffsets map[string]int
 }
 
 // NewClient returns a Client that shells out to the real whipper and looks
@@ -311,10 +319,19 @@ func (c *Client) Rip(ctx context.Context, device string, release musicbrainz.Rel
 	if outputRoot == "" {
 		return nil, errors.New("cd: rip: outputRoot is required")
 	}
+	offset, ok := c.ReadOffsets[device]
+	if !ok {
+		return nil, fmt.Errorf("cd: rip: no read offset configured for %s: set disc.read_offsets[%q] in ama.yaml "+
+			"(find it with `docker compose exec ama whipper offset find -d %s`, "+
+			"or look the drive model up in AccurateRip's drive offset list)", device, device, device)
+	}
 
 	args := []string{
 		"cd", "-d", device, "rip",
 		"-R", release.MBReleaseID,
+		// = form (as whipper's own error suggests) so a negative value is
+		// unambiguous to argparse.
+		"--offset=" + strconv.Itoa(offset),
 		"-O", outputRoot,
 		"--track-template", trackTemplate,
 		"--disc-template", discTemplate,
