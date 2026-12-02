@@ -811,3 +811,24 @@ func TestHandleQueueIdentifying(t *testing.T) {
 	mustContain(t, body, "Reading the disc and looking up candidates.")
 	mustNotContain(t, body, "Confirm identification")
 }
+
+func TestHandleConfirmSubmitWhileIdentifyingStartsRip(t *testing.T) {
+	// A confirm that lands before the pipeline has recorded candidates
+	// (by URL, or from a page left open) must still move the rip on, not
+	// leave it at identifying for the pipeline to bounce to pending.
+	root := t.TempDir()
+	m := manifest.New(manifest.DiscTypeBluRay, "/dev/sr0")
+	if err := manifest.Write(manifest.Path(root, m), m); err != nil {
+		t.Fatalf("writing manifest: %v", err)
+	}
+	srv := newHandlerTestServer(t, root, "")
+
+	rec := post(t, srv, "/confirm/"+m.ID, url.Values{"query": {"Early Title"}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+	}
+	got := readManifest(t, root, m.ID)
+	if !got.Identification.Confirmed || got.Status != manifest.StatusRipping {
+		t.Errorf("confirmed=%v status=%q, want true %q", got.Identification.Confirmed, got.Status, manifest.StatusRipping)
+	}
+}

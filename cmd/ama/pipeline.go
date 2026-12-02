@@ -384,15 +384,17 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 		return
 	}
 
+	var autoConfirmed bool
 	err = manifest.Update(path, func(mm *manifest.Manifest) error {
 		applyCDLookup(mm, lookup, time.Now().UTC())
+		autoConfirmed = mm.Identification.ConfirmedBy == "auto"
 		return nil
 	})
 	if err != nil {
 		recordError(path, d.log, "recording CD candidates", err)
 		return
 	}
-	d.log.Info("CD identified", "disc_id", lookup.DiscID, "releases", len(lookup.Releases), "auto_confirmed", len(lookup.Releases) == 1)
+	d.log.Info("CD identified", "disc_id", lookup.DiscID, "releases", len(lookup.Releases), "auto_confirmed", autoConfirmed)
 	if len(lookup.Releases) == 0 {
 		recordWarning(path, d.log, fmt.Sprintf(
 			"no MusicBrainz release found for disc id %s; manual entry required", lookup.DiscID))

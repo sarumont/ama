@@ -411,7 +411,7 @@ func isLocked(m *manifest.Manifest) bool {
 //
 // Confirming identification itself (handleConfirmSubmit) is not subject to
 // this lock: it can only ever apply once, since it is what moves a
-// manifest off pending_confirmation in the first place, so by the time a
+// manifest off identifying/pending_confirmation in the first place, so by the time a
 // manifest reaches complete/error it is already confirmed and
 // handleConfirmSubmit's own idempotency check (below) makes a repeat POST a
 // no-op regardless of status.
@@ -459,7 +459,7 @@ const (
 // on success writes identification.tmdb_id/mb_release_id, title (or
 // artist/album for a CD), year, confirmed: true, confirmed_at and
 // confirmed_by: "user" — unblocking the rip by moving status from
-// pending_confirmation to ripping.
+// identifying or pending_confirmation to ripping.
 //
 // # The manual-search "query" field
 //
@@ -527,7 +527,9 @@ func (s *Server) handleConfirmSubmit(w http.ResponseWriter, r *http.Request) {
 		now := time.Now().UTC()
 		mm.Identification.ConfirmedAt = &now
 		mm.Identification.ConfirmedBy = confirmedByUser
-		if mm.Status == manifest.StatusPendingConfirmation {
+		// identifying too: a confirm can land (by URL, or from a page left
+		// open) before the pipeline has recorded candidates.
+		if mm.Status == manifest.StatusPendingConfirmation || mm.Status == manifest.StatusIdentifying {
 			mm.Status = manifest.StatusRipping
 		}
 		return nil
