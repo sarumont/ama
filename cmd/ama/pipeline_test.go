@@ -255,7 +255,7 @@ func TestApplyCDLookup(t *testing.T) {
 		{"one match auto-confirms", []musicbrainz.Release{rel("r1", "Jamestown Revival", "Wandering Man")}, false, manifest.StatusRipping, true, "r1"},
 		{"several matches wait", []musicbrainz.Release{rel("r1", "A", "B"), rel("r2", "A", "B")}, false, manifest.StatusPendingConfirmation, false, ""},
 		{"no match waits", nil, false, manifest.StatusPendingConfirmation, false, ""},
-		{"user already confirmed is kept", []musicbrainz.Release{rel("r1", "A", "B")}, true, manifest.StatusIdentifying, true, "mine"},
+		{"user already confirmed is kept", []musicbrainz.Release{rel("r1", "A", "B")}, true, manifest.StatusRipping, true, "mine"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -263,6 +263,7 @@ func TestApplyCDLookup(t *testing.T) {
 			if tt.userConfirmed {
 				m.Identification.Confirmed = true
 				m.Identification.MBReleaseID = "mine"
+				m.Status = manifest.StatusRipping // what handleConfirmSubmit leaves
 			}
 			applyCDLookup(m, &cd.LookupResult{DiscID: "disc-1", Releases: tt.releases}, now)
 
