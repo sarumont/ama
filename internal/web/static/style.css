@@ -222,9 +222,31 @@ tr.row-warning {
   background: rgba(217, 119, 6, 0.1);
 }
 
-tr.row-detail td {
-  border-bottom: 1px solid var(--border);
-  padding-top: 0;
+/* History Details cell: a few lines of warnings/errors, full text on the
+   detail page. */
+.clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.clamp ul.warnings,
+.clamp ul.errors {
+  margin: 0;
+}
+
+pre.log {
+  max-height: 32rem;
+  overflow: auto;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .flag {

@@ -34,7 +34,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design. Key points:
   ripping, subtitle analysis, and PGS→SRT OCR all run in-process
 - Building the container image (with makemkv, whipper, ffmpeg, mkvtoolnix,
   tesseract bundled) is itself a project deliverable
-- Web UI: queue, confirm, history (3 views only)
+- Web UI: queue, confirm, history, plus a per-rip history detail page
 
 ## Build Order
 

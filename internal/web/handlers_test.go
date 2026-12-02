@@ -290,9 +290,61 @@ func TestHandleHistoryListsCompletedAndErroredNewestFirst(t *testing.T) {
 	mustContain(t, body, "badge-error")
 	mustContain(t, body, "added: yes")
 
-	// Links to manifest.json and to /confirm/:id.
-	mustContain(t, body, "Iron Man 3 (2013).manifest.json")
-	mustContain(t, body, `href="/confirm/11111111-1111-1111-1111-111111111111"`)
+	// Each row links to its detail page; the raw manifest path is no longer
+	// a column (it lives on the detail page).
+	mustContain(t, body, `href="/history/11111111-1111-1111-1111-111111111111"`)
+	mustNotContain(t, body, "Iron Man 3 (2013).manifest.json")
+	// Errors render inside the row, not in a separate spanning row.
+	mustNotContain(t, body, "row-detail")
+}
+
+func TestHandleHistoryUnidentifiedRipStillLinks(t *testing.T) {
+	// A CD that failed identification has no artist/album/label; its row
+	// must still have clickable text linking to the detail page.
+	root := t.TempDir()
+	m := manifest.New(manifest.DiscTypeCD, "/dev/sr1")
+	m.Status = manifest.StatusError
+	m.Errors = []string{"identifying CD: musicbrainz: http 503"}
+	if err := manifest.Write(manifest.Path(root, m), m); err != nil {
+		t.Fatalf("writing manifest: %v", err)
+	}
+
+	srv := newHandlerTestServer(t, "", root)
+	body := get(t, srv, "/history").Body.String()
+	mustContain(t, body, `<a href="/history/`+m.ID+`">Unidentified disc</a>`)
+	mustContain(t, body, "musicbrainz: http 503")
+}
+
+// --- GET /history/:id ---------------------------------------------------------
+
+func TestHandleHistoryDetailUnknownID404s(t *testing.T) {
+	srv := newHandlerTestServer(t, testdataMovies, testdataMusic)
+	rec := get(t, srv, "/history/no-such-id")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+}
+
+func TestHandleHistoryDetail(t *testing.T) {
+	root := copyFixtureDir(t, testdataMovies)
+	srv := newHandlerTestServer(t, root, "")
+	const id = "11111111-1111-1111-1111-111111111111"
+	manifestPath := filepath.Join(root, "Iron Man 3 (2013)", "Iron Man 3 (2013).manifest.json")
+
+	// No log recorded yet (e.g. a rip from before per-rip logs).
+	body := get(t, srv, "/history/"+id).Body.String()
+	mustContain(t, body, "<h1>Iron Man 3 (2013)</h1>")
+	mustContain(t, body, "No log was recorded for this rip.")
+	mustContain(t, body, manifestPath)
+	mustContain(t, body, `&#34;id&#34;: &#34;`+id+`&#34;`) // raw manifest JSON, escaped
+	mustContain(t, body, `href="/confirm/`+id+`"`)
+
+	if err := os.WriteFile(manifest.LogPath(manifestPath), []byte("level=INFO msg=\"blu-ray disc detected\"\n"), 0o644); err != nil {
+		t.Fatalf("writing log: %v", err)
+	}
+	body = get(t, srv, "/history/"+id).Body.String()
+	mustContain(t, body, `msg=&#34;blu-ray disc detected&#34;`)
+	mustNotContain(t, body, "No log was recorded")
 }
 
 func TestHandleHistoryFlagsWarningsOnCompleteRip(t *testing.T) {

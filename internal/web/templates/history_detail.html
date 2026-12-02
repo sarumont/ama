@@ -1,0 +1,49 @@
+{{/*
+  history_detail.html is the "/history/:id" view: one rip's metadata, its
+  warnings/errors in full, its per-rip log and its raw manifest.
+
+  Data: historyDetailViewData (handlers.go) — CurrentPath, the embedded
+  historyRow fields, Manifest, DetectedAt, ManifestPath, ManifestJSON, Log
+  and HasLog.
+*/}}
+
+{{define "title"}}{{.Title}}{{end}}
+
+{{define "content"}}
+<p><a href="/history">&larr; History</a></p>
+<h1>{{.Title}}</h1>
+
+<dl class="disc-summary">
+  <dt>Status</dt><dd>{{template "status-badge" .Status}}</dd>
+  <dt>Type</dt><dd>{{.DiscType}}</dd>
+  <dt>Device</dt><dd>{{.Manifest.Disc.Device}}</dd>
+  <dt>Detected</dt><dd>{{.DetectedAt}}</dd>
+  <dt>Ripped</dt><dd>{{.RippedAtDisplay}}</dd>
+  {{with .Manifest.Identification}}
+  <dt>Identified by</dt><dd>{{.Method}}{{if .Confirmed}} (confirmed{{with .ConfirmedBy}} by {{.}}{{end}}){{else}} (unconfirmed){{end}}</dd>
+  {{with .MBReleaseID}}<dt>MusicBrainz release</dt><dd><a href="https://musicbrainz.org/release/{{.}}">{{.}}</a></dd>{{end}}
+  {{with .TMDBID}}<dt>TMDB</dt><dd><a href="https://www.themoviedb.org/movie/{{.}}">{{.}}</a></dd>{{end}}
+  {{end}}
+  <dt>Output</dt><dd>{{if .OutputPath}}<code>{{.OutputPath}}</code>{{else}}—{{end}}</dd>
+  {{if .HasRadarr}}<dt>Radarr</dt><dd>added: {{if .RadarrAdded}}yes{{else}}no{{end}}, imported: {{if .RadarrImportTriggered}}yes{{else}}no{{end}}</dd>{{end}}
+  <dt>Manifest</dt><dd><code>{{.ManifestPath}}</code></dd>
+  <dt>Tracks</dt><dd><a href="/confirm/{{.ID}}">Tracks &amp; identification</a></dd>
+</dl>
+
+{{if or .Warnings .Errors}}
+<section>
+  <h2>Warnings &amp; errors</h2>
+  {{template "warnings" .}}
+</section>
+{{end}}
+
+<section>
+  <h2>Log</h2>
+  {{if .HasLog}}<pre class="log">{{.Log}}</pre>{{else}}<p class="empty-state">No log was recorded for this rip.</p>{{end}}
+</section>
+
+<section>
+  <h2>Manifest</h2>
+  <pre class="log">{{.ManifestJSON}}</pre>
+</section>
+{{end}}

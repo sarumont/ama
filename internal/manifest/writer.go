@@ -275,6 +275,12 @@ func Path(root string, m *Manifest) string {
 	return filepath.Join(Dir(root, m), name(m)+".manifest.json")
 }
 
+// LogPath returns the per-rip log file that sits beside the manifest at
+// manifestPath: "{base}.manifest.json" -> "{base}.log".
+func LogPath(manifestPath string) string {
+	return strings.TrimSuffix(manifestPath, ".manifest.json") + ".log"
+}
+
 // Dir returns the directory a rip's output belongs in: "{root}/{Title} ({Year})"
 // for a Blu-ray and "{root}/{Artist}/{Album}" for a CD, per the two examples in
 // docs/MANIFEST.md. It is exported so the rip code names the directory the same

@@ -809,7 +809,6 @@ type historyRow struct {
 	OutputPath            string
 	MainFeature           string
 	ProcessedFeature      string
-	ManifestPath          string
 	HasRadarr             bool
 	RadarrAdded           bool
 	RadarrImportTriggered bool
@@ -829,24 +828,88 @@ func historyRows(entries []manifestEntry) []historyRow {
 			OutputPath:       m.Output.Path,
 			MainFeature:      m.Output.MainFeature,
 			ProcessedFeature: m.Output.ProcessedFeature,
-			ManifestPath:     e.Path,
+			Title:            historyTitle(m),
 		}
-		if m.Disc.Type == manifest.DiscTypeCD {
-			row.Title = joinNonEmpty(" — ", m.Identification.Artist, m.Identification.Album)
-		} else {
-			row.Title = m.Identification.Title
-			if m.Radarr != nil {
-				row.HasRadarr = true
-				row.RadarrAdded = m.Radarr.Added
-				row.RadarrImportTriggered = m.Radarr.ImportTriggered
-			}
-		}
-		if m.Identification.Year > 0 {
-			row.Title = fmt.Sprintf("%s (%d)", row.Title, m.Identification.Year)
+		if m.Disc.Type != manifest.DiscTypeCD && m.Radarr != nil {
+			row.HasRadarr = true
+			row.RadarrAdded = m.Radarr.Added
+			row.RadarrImportTriggered = m.Radarr.ImportTriggered
 		}
 		rows[i] = row
 	}
 	return rows
+}
+
+// historyTitle is a rip's display title: "Title (Year)" for BD, "Artist —
+// Album (Year)" for CD. A rip that failed before identification has neither,
+// so it falls back to the disc label, then a placeholder — the title is the
+// row's link to its detail page and must never render empty.
+func historyTitle(m *manifest.Manifest) string {
+	var title string
+	if m.Disc.Type == manifest.DiscTypeCD {
+		title = joinNonEmpty(" — ", m.Identification.Artist, m.Identification.Album)
+	} else {
+		title = m.Identification.Title
+	}
+	if title == "" {
+		return derefStringOr(m.Disc.Label, "Unidentified disc")
+	}
+	if m.Identification.Year > 0 {
+		title = fmt.Sprintf("%s (%d)", title, m.Identification.Year)
+	}
+	return title
+}
+
+// historyDetailViewData is the "/history/:id" view model: the rip's
+// metadata, its full log and its raw manifest.
+type historyDetailViewData struct {
+	CurrentPath string
+	historyRow
+	Manifest     *manifest.Manifest
+	DetectedAt   string
+	ManifestPath string
+	ManifestJSON string
+	// Log is the rip's log file (manifest.LogPath); HasLog is false when the
+	// rip predates per-rip logs or the file could not be read.
+	Log    string
+	HasLog bool
+}
+
+// handleHistoryDetail renders "/history/:id" for any manifest (not only
+// finished ones, so a link to an in-flight rip still works), 404ing with a
+// rendered error page when the id is unknown.
+func (s *Server) handleHistoryDetail(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	entries, err := s.loadManifests()
+	if err != nil {
+		s.log.Error("loading manifests", "err", err)
+		s.renderError(w, r, http.StatusInternalServerError, "Error", "Could not read manifests.")
+		return
+	}
+	entry, ok := findManifest(entries, id)
+	if !ok {
+		s.renderError(w, r, http.StatusNotFound, "Not Found", fmt.Sprintf("No manifest with id %q.", id))
+		return
+	}
+
+	data := historyDetailViewData{
+		CurrentPath:  r.URL.Path,
+		historyRow:   historyRows([]manifestEntry{entry})[0],
+		Manifest:     entry.Manifest,
+		DetectedAt:   formatTimeValue(entry.Manifest.DetectedAt),
+		ManifestPath: entry.Path,
+	}
+	if raw, err := os.ReadFile(entry.Path); err == nil {
+		data.ManifestJSON = string(raw)
+	} else {
+		s.log.Warn("reading manifest for detail page", "path", entry.Path, "err", err)
+	}
+	if logData, err := os.ReadFile(manifest.LogPath(entry.Path)); err == nil {
+		data.Log, data.HasLog = string(logData), true
+	} else if !os.IsNotExist(err) {
+		s.log.Warn("reading rip log", "path", manifest.LogPath(entry.Path), "err", err)
+	}
+	s.render(w, http.StatusOK, "history_detail.html", data)
 }
 
 // historyTime is the timestamp history.html sorts by. RippedAt is usually
