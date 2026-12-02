@@ -36,8 +36,8 @@ const maxErrorBody = 64 << 10
 
 // ErrRateLimited reports a 503 from MusicBrainz -- its response for exceeding
 // the service's courtesy rate limit (documented as 1 request/second for
-// unauthenticated clients). The call is worth retrying after a delay; see
-// APIError.RetryAfter for any delay the service asked for.
+// unauthenticated clients). ByDiscID already retries it (see maxAttempts),
+// so callers only see it once those retries are exhausted.
 var ErrRateLimited = errors.New("musicbrainz: rate limited")
 
 // APIError is a non-2xx response from MusicBrainz. A 404 (no releases
@@ -102,6 +102,32 @@ type Client struct {
 	baseURL   string
 	userAgent string
 	http      *http.Client
+	// sleep waits between rate-limited retries; tests swap it out.
+	sleep func(ctx context.Context, d time.Duration) error
+}
+
+// maxAttempts bounds ByDiscID's requests per lookup when MusicBrainz keeps
+// answering 503.
+const maxAttempts = 3
+
+// retryBackoff is the first retry delay when a 503 carries no Retry-After;
+// it doubles on each further attempt.
+const retryBackoff = time.Second
+
+// maxRetryWait caps a single retry delay, so a long Retry-After cannot stall
+// a disc's identify step indefinitely.
+const maxRetryWait = 30 * time.Second
+
+// sleepCtx waits for d, or returns ctx's error if it is cancelled first.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // New returns a Client. MusicBrainz's API usage policy requires every client
@@ -120,7 +146,7 @@ func New(userAgent string, httpClient *http.Client, baseURL string) *Client {
 		baseURL = DefaultBaseURL
 	}
 	baseURL = strings.TrimSuffix(baseURL, "/")
-	return &Client{baseURL: baseURL, userAgent: userAgent, http: httpClient}
+	return &Client{baseURL: baseURL, userAgent: userAgent, http: httpClient, sleep: sleepCtx}
 }
 
 // discIDResponse is the subset of GET /discid/{id} AMA reads.
@@ -210,6 +236,27 @@ func (c *Client) ByDiscID(ctx context.Context, discID string) ([]Release, error)
 		return nil, errors.New("musicbrainz: disc id is required")
 	}
 
+	// A 503 is MusicBrainz shedding load or rate limiting; its docs ask
+	// clients to back off and retry rather than give up on the first one.
+	for attempt := 1; ; attempt++ {
+		releases, err := c.byDiscIDOnce(ctx, discID)
+		var apiErr *APIError
+		if attempt == maxAttempts || !errors.Is(err, ErrRateLimited) || !errors.As(err, &apiErr) {
+			return releases, err
+		}
+		delay := apiErr.RetryAfter
+		if delay == 0 {
+			delay = retryBackoff << (attempt - 1)
+		}
+		delay = min(delay, maxRetryWait)
+		if err := c.sleep(ctx, delay); err != nil {
+			return nil, fmt.Errorf("musicbrainz: waiting to retry disc %s: %w", discID, err)
+		}
+	}
+}
+
+// byDiscIDOnce makes a single GET /discid/{id} request; see ByDiscID.
+func (c *Client) byDiscIDOnce(ctx context.Context, discID string) ([]Release, error) {
 	params := url.Values{}
 	params.Set("inc", "recordings+artist-credits+release-groups")
 	params.Set("fmt", "json")
