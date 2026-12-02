@@ -5,8 +5,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/sarumont/ama/internal/bluray"
+	"github.com/sarumont/ama/internal/cd"
 	"github.com/sarumont/ama/internal/identify"
 	"github.com/sarumont/ama/internal/manifest"
 	"github.com/sarumont/ama/internal/musicbrainz"
@@ -234,5 +236,54 @@ func TestSubtitlesToManifest(t *testing.T) {
 	if len(got) != 1 || got[0].StreamIndex != want[0].StreamIndex || got[0].ForcedCandidate != want[0].ForcedCandidate ||
 		got[0].ForcedCandidateReason == nil || *got[0].ForcedCandidateReason != *want[0].ForcedCandidateReason {
 		t.Errorf("subtitlesToManifest() = %+v, want %+v", got, want)
+	}
+}
+
+func TestApplyCDLookup(t *testing.T) {
+	now := time.Date(2026, 12, 2, 21, 0, 0, 0, time.UTC)
+	rel := func(id, artist, album string) musicbrainz.Release {
+		return musicbrainz.Release{MBReleaseID: id, MBReleaseGroupID: "g-" + id, Artist: artist, Album: album, Year: 2014}
+	}
+	tests := []struct {
+		name          string
+		releases      []musicbrainz.Release
+		userConfirmed bool
+		wantStatus    manifest.Status
+		wantConfirmed bool
+		wantReleaseID string
+	}{
+		{"one match auto-confirms", []musicbrainz.Release{rel("r1", "Jamestown Revival", "Wandering Man")}, false, manifest.StatusRipping, true, "r1"},
+		{"several matches wait", []musicbrainz.Release{rel("r1", "A", "B"), rel("r2", "A", "B")}, false, manifest.StatusPendingConfirmation, false, ""},
+		{"no match waits", nil, false, manifest.StatusPendingConfirmation, false, ""},
+		{"user already confirmed is kept", []musicbrainz.Release{rel("r1", "A", "B")}, true, manifest.StatusRipping, true, "mine"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := manifest.New(manifest.DiscTypeCD, "/dev/sr1")
+			if tt.userConfirmed {
+				m.Identification.Confirmed = true
+				m.Identification.MBReleaseID = "mine"
+				m.Status = manifest.StatusRipping // what handleConfirmSubmit leaves
+			}
+			applyCDLookup(m, &cd.LookupResult{DiscID: "disc-1", Releases: tt.releases}, now)
+
+			if m.Disc.MBDiscID != "disc-1" {
+				t.Errorf("MBDiscID = %q, want disc-1", m.Disc.MBDiscID)
+			}
+			if len(m.Identification.Candidates) != len(tt.releases) {
+				t.Errorf("candidates = %d, want %d", len(m.Identification.Candidates), len(tt.releases))
+			}
+			if m.Status != tt.wantStatus || m.Identification.Confirmed != tt.wantConfirmed || m.Identification.MBReleaseID != tt.wantReleaseID {
+				t.Errorf("status=%q confirmed=%v release=%q, want %q %v %q",
+					m.Status, m.Identification.Confirmed, m.Identification.MBReleaseID, tt.wantStatus, tt.wantConfirmed, tt.wantReleaseID)
+			}
+			if tt.name == "one match auto-confirms" {
+				id := m.Identification
+				if id.ConfirmedBy != "auto" || id.ConfirmedAt == nil || !id.ConfirmedAt.Equal(now) ||
+					id.Artist != "Jamestown Revival" || id.Album != "Wandering Man" || id.Year != 2014 || id.MBReleaseGroupID != "g-r1" {
+					t.Errorf("auto-confirmed identification = %+v", id)
+				}
+			}
+		})
 	}
 }

@@ -130,7 +130,7 @@ func buildStatusView(m *manifest.Manifest) statusView {
 	v := statusView{
 		ID:         m.ID,
 		Status:     string(m.Status),
-		DiscLabel:  derefStringOr(m.Disc.Label, "Unknown"),
+		DiscLabel:  discLabel(m),
 		Device:     m.Disc.Device,
 		DiscType:   string(m.Disc.Type),
 		Year:       m.Identification.Year,
@@ -150,6 +150,28 @@ func buildStatusView(m *manifest.Manifest) statusView {
 		}
 	}
 	return v
+}
+
+// discLabel is what the queue shows as a disc's label. Blu-rays have a
+// volume label. Audio CDs have none, so a CD shows its identified Artist —
+// Album (the confirmed release, else the top candidate), else its MusicBrainz
+// disc ID.
+func discLabel(m *manifest.Manifest) string {
+	if m.Disc.Type != manifest.DiscTypeCD {
+		return derefStringOr(m.Disc.Label, "Unknown")
+	}
+	if l := joinNonEmpty(" — ", m.Identification.Artist, m.Identification.Album); l != "" {
+		return l
+	}
+	if cs := m.Identification.Candidates; len(cs) > 0 {
+		if l := joinNonEmpty(" — ", cs[0].Artist, cs[0].Album); l != "" {
+			return l
+		}
+	}
+	if m.Disc.MBDiscID != "" {
+		return m.Disc.MBDiscID
+	}
+	return "Unknown"
 }
 
 // handleQueue renders the "/" view: the one disc currently in the drive, if
@@ -345,7 +367,7 @@ func (s *Server) buildConfirmViewData(r *http.Request, entry manifestEntry) conf
 	return confirmViewData{
 		CurrentPath: r.URL.Path,
 		Manifest:    m,
-		DiscLabel:   derefStringOr(m.Disc.Label, "Unknown"),
+		DiscLabel:   discLabel(m),
 		Confidence:  formatConfidence(m.Identification.Confidence),
 		ConfirmedAt: formatTime(m.Identification.ConfirmedAt),
 		Locked:      locked,
@@ -389,7 +411,7 @@ func isLocked(m *manifest.Manifest) bool {
 //
 // Confirming identification itself (handleConfirmSubmit) is not subject to
 // this lock: it can only ever apply once, since it is what moves a
-// manifest off pending_confirmation in the first place, so by the time a
+// manifest off identifying/pending_confirmation in the first place, so by the time a
 // manifest reaches complete/error it is already confirmed and
 // handleConfirmSubmit's own idempotency check (below) makes a repeat POST a
 // no-op regardless of status.
@@ -437,7 +459,7 @@ const (
 // on success writes identification.tmdb_id/mb_release_id, title (or
 // artist/album for a CD), year, confirmed: true, confirmed_at and
 // confirmed_by: "user" — unblocking the rip by moving status from
-// pending_confirmation to ripping.
+// identifying or pending_confirmation to ripping.
 //
 // # The manual-search "query" field
 //
@@ -505,7 +527,9 @@ func (s *Server) handleConfirmSubmit(w http.ResponseWriter, r *http.Request) {
 		now := time.Now().UTC()
 		mm.Identification.ConfirmedAt = &now
 		mm.Identification.ConfirmedBy = confirmedByUser
-		if mm.Status == manifest.StatusPendingConfirmation {
+		// identifying too: a confirm can land (by URL, or from a page left
+		// open) before the pipeline has recorded candidates.
+		if mm.Status == manifest.StatusPendingConfirmation || mm.Status == manifest.StatusIdentifying {
 			mm.Status = manifest.StatusRipping
 		}
 		return nil

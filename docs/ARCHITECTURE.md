@@ -107,7 +107,8 @@ ama/
 1. Disc inserted → /dev/sr0 detected
 2. disc/type.go: confirm CD
 3. cd/whipper.go: read disc TOC → MusicBrainz lookup (whipper-native)
-4. web/confirm.html: present MB candidates
+4. exactly one MB release for the disc ID → auto-confirmed
+   otherwise web/confirm.html: present MB candidates
    → user confirms album/artist/year
 5. cd/whipper.go: rip with AccurateRip verification
    → FLAC output per track

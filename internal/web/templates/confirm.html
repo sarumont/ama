@@ -56,7 +56,7 @@
       {{if eq $.Manifest.Disc.Type "bluray"}}
         <strong>{{$c.Title}}</strong> ({{$c.Year}}) — score {{printf "%.2f" $c.Score}} — TMDB {{$c.TMDBID}}
       {{else}}
-        <strong>{{$c.Artist}} — {{$c.Album}}</strong> ({{$c.Year}}) — score {{printf "%.2f" $c.Score}} — release {{$c.MBReleaseID}}
+        <strong>{{$c.Artist}} — {{$c.Album}}</strong> ({{$c.Year}}) — release {{$c.MBReleaseID}}
       {{end}}
       <form hx-post="/confirm/{{$.Manifest.ID}}" hx-target="body">
         {{if eq $.Manifest.Disc.Type "bluray"}}

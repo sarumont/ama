@@ -289,8 +289,8 @@ func TestNew(t *testing.T) {
 	if m.AMAVersion != Version {
 		t.Errorf("AMAVersion = %q, want %q", m.AMAVersion, Version)
 	}
-	if m.Status != StatusPendingConfirmation {
-		t.Errorf("Status = %q, want %q", m.Status, StatusPendingConfirmation)
+	if m.Status != StatusIdentifying {
+		t.Errorf("Status = %q, want %q", m.Status, StatusIdentifying)
 	}
 	if m.DetectedAt.Before(before) || m.DetectedAt.After(time.Now().UTC()) {
 		t.Errorf("DetectedAt = %v, want a timestamp from this test", m.DetectedAt)
