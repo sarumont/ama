@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 )
 
 func fixture(t *testing.T, name string) []byte {
@@ -98,15 +100,65 @@ func TestByDiscIDNotFoundIsNotAnError(t *testing.T) {
 	}
 }
 
+// recordSleeps swaps client's retry sleep for one that records each delay
+// instead of waiting.
+func recordSleeps(client *Client) *[]time.Duration {
+	var slept []time.Duration
+	client.sleep = func(_ context.Context, d time.Duration) error {
+		slept = append(slept, d)
+		return nil
+	}
+	return &slept
+}
+
+func TestByDiscIDRetriesRateLimitThenSucceeds(t *testing.T) {
+	limited := fixture(t, "rate_limited.json")
+	match := fixture(t, "discid_match.json")
+	requests := 0
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write(limited)
+			return
+		}
+		_, _ = w.Write(match)
+	})
+	slept := recordSleeps(client)
+
+	releases, err := client.ByDiscID(context.Background(), "anything")
+	if err != nil {
+		t.Fatalf("ByDiscID: %v", err)
+	}
+	if len(releases) == 0 {
+		t.Fatal("got no releases after retrying")
+	}
+	if requests != 3 {
+		t.Errorf("requests = %d, want 3", requests)
+	}
+	if want := []time.Duration{time.Second, 2 * time.Second}; !slices.Equal(*slept, want) {
+		t.Errorf("slept %v, want %v (doubling backoff with no Retry-After)", *slept, want)
+	}
+}
+
 func TestByDiscIDRateLimited(t *testing.T) {
 	body := fixture(t, "rate_limited.json")
+	requests := 0
 	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
 		w.Header().Set("Retry-After", "2")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write(body)
 	})
+	slept := recordSleeps(client)
 
 	_, err := client.ByDiscID(context.Background(), "anything")
+	if requests != maxAttempts {
+		t.Errorf("requests = %d, want %d", requests, maxAttempts)
+	}
+	if want := []time.Duration{2 * time.Second, 2 * time.Second}; !slices.Equal(*slept, want) {
+		t.Errorf("slept %v, want %v (Retry-After honoured)", *slept, want)
+	}
 	if !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("err = %v, want errors.Is(err, ErrRateLimited)", err)
 	}
