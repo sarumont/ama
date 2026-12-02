@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sarumont/ama/config"
 	"github.com/sarumont/ama/internal/manifest"
@@ -305,6 +306,7 @@ func TestHandleHistoryUnidentifiedRipStillLinks(t *testing.T) {
 	m := manifest.New(manifest.DiscTypeCD, "/dev/sr1")
 	m.Status = manifest.StatusError
 	m.Errors = []string{"identifying CD: musicbrainz: http 503"}
+	m.DetectedAt = time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
 	if err := manifest.Write(manifest.Path(root, m), m); err != nil {
 		t.Fatalf("writing manifest: %v", err)
 	}
@@ -313,6 +315,8 @@ func TestHandleHistoryUnidentifiedRipStillLinks(t *testing.T) {
 	body := get(t, srv, "/history").Body.String()
 	mustContain(t, body, `<a href="/history/`+m.ID+`">Unidentified disc</a>`)
 	mustContain(t, body, "musicbrainz: http 503")
+	mustContain(t, body, "<th>Detected</th>")
+	mustContain(t, body, "<td>"+m.DetectedAt.Local().Format("2006-01-02 15:04")+"</td>")
 }
 
 // --- GET /history/:id ---------------------------------------------------------
