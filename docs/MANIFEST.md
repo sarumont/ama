@@ -138,6 +138,7 @@ the other is left in its zero state. CD rips omit both blocks entirely.
 
 | Status | Meaning |
 |--------|---------|
+| `identifying` | Reading the disc and looking up identification candidates |
 | `pending_confirmation` | Waiting for user to confirm disc identification |
 | `ripping` | MakeMKV/whipper in progress |
 | `analyzing` | Subtitle analysis running |
@@ -167,7 +168,8 @@ the other is left in its zero state. CD rips omit both blocks entirely.
   "disc": {
     "type": "cd",
     "label": null,
-    "device": "/dev/sr0"
+    "device": "/dev/sr0",
+    "mb_disc_id": "B_19i3Ud_NZrqTpJbk_9de2u2R4-"
   },
 
   "identification": {

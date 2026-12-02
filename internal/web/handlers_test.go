@@ -770,3 +770,44 @@ func TestHandleSubtitleForcedLockedOnceComplete(t *testing.T) {
 		t.Fatalf("stream 7 ForcedCandidate changed despite lock: %+v", sub)
 	}
 }
+
+func TestDiscLabel(t *testing.T) {
+	label := "IRON_MAN_3"
+	tests := []struct {
+		name string
+		m    manifest.Manifest
+		want string
+	}{
+		{"bluray volume label", manifest.Manifest{Disc: manifest.Disc{Type: manifest.DiscTypeBluRay, Label: &label}}, "IRON_MAN_3"},
+		{"cd still reading", manifest.Manifest{Disc: manifest.Disc{Type: manifest.DiscTypeCD}}, "Unknown"},
+		{"cd disc id only", manifest.Manifest{Disc: manifest.Disc{Type: manifest.DiscTypeCD, MBDiscID: "B_19i3Ud"}}, "B_19i3Ud"},
+		{"cd top candidate", manifest.Manifest{
+			Disc:           manifest.Disc{Type: manifest.DiscTypeCD, MBDiscID: "B_19i3Ud"},
+			Identification: manifest.Identification{Candidates: []manifest.Candidate{{Artist: "A", Album: "B"}, {Artist: "C", Album: "D"}}},
+		}, "A — B"},
+		{"cd confirmed release", manifest.Manifest{
+			Disc:           manifest.Disc{Type: manifest.DiscTypeCD, MBDiscID: "B_19i3Ud"},
+			Identification: manifest.Identification{Artist: "C", Album: "D", Candidates: []manifest.Candidate{{Artist: "A", Album: "B"}}},
+		}, "C — D"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := discLabel(&tt.m); got != tt.want {
+				t.Errorf("discLabel = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHandleQueueIdentifying(t *testing.T) {
+	root := t.TempDir()
+	m := manifest.New(manifest.DiscTypeCD, "/dev/sr1")
+	if err := manifest.Write(manifest.Path(root, m), m); err != nil {
+		t.Fatalf("writing manifest: %v", err)
+	}
+	srv := newHandlerTestServer(t, "", root)
+	body := get(t, srv, "/").Body.String()
+	mustContain(t, body, "badge-identifying")
+	mustContain(t, body, "Reading the disc and looking up candidates.")
+	mustNotContain(t, body, "Confirm identification")
+}

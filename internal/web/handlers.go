@@ -130,7 +130,7 @@ func buildStatusView(m *manifest.Manifest) statusView {
 	v := statusView{
 		ID:         m.ID,
 		Status:     string(m.Status),
-		DiscLabel:  derefStringOr(m.Disc.Label, "Unknown"),
+		DiscLabel:  discLabel(m),
 		Device:     m.Disc.Device,
 		DiscType:   string(m.Disc.Type),
 		Year:       m.Identification.Year,
@@ -150,6 +150,28 @@ func buildStatusView(m *manifest.Manifest) statusView {
 		}
 	}
 	return v
+}
+
+// discLabel is what the queue shows as a disc's label. Blu-rays have a
+// volume label. Audio CDs have none, so a CD shows its identified Artist —
+// Album (the confirmed release, else the top candidate), else its MusicBrainz
+// disc ID.
+func discLabel(m *manifest.Manifest) string {
+	if m.Disc.Type != manifest.DiscTypeCD {
+		return derefStringOr(m.Disc.Label, "Unknown")
+	}
+	if l := joinNonEmpty(" — ", m.Identification.Artist, m.Identification.Album); l != "" {
+		return l
+	}
+	if cs := m.Identification.Candidates; len(cs) > 0 {
+		if l := joinNonEmpty(" — ", cs[0].Artist, cs[0].Album); l != "" {
+			return l
+		}
+	}
+	if m.Disc.MBDiscID != "" {
+		return m.Disc.MBDiscID
+	}
+	return "Unknown"
 }
 
 // handleQueue renders the "/" view: the one disc currently in the drive, if
@@ -345,7 +367,7 @@ func (s *Server) buildConfirmViewData(r *http.Request, entry manifestEntry) conf
 	return confirmViewData{
 		CurrentPath: r.URL.Path,
 		Manifest:    m,
-		DiscLabel:   derefStringOr(m.Disc.Label, "Unknown"),
+		DiscLabel:   discLabel(m),
 		Confidence:  formatConfidence(m.Identification.Confidence),
 		ConfirmedAt: formatTime(m.Identification.ConfirmedAt),
 		Locked:      locked,

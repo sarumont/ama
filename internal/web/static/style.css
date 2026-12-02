@@ -101,6 +101,10 @@ li.error {
   color: var(--badge-fg);
 }
 
+.badge-identifying {
+  background: #6366f1;
+}
+
 .badge-pending-confirmation {
   background: #a855f7;
 }

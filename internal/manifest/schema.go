@@ -47,6 +47,9 @@ type Status string
 
 // The statuses defined in docs/MANIFEST.md.
 const (
+	// StatusIdentifying means AMA is reading the disc and looking up
+	// identification candidates; nothing is ready to confirm yet.
+	StatusIdentifying Status = "identifying"
 	// StatusPendingConfirmation means AMA is waiting for the user to confirm
 	// the disc identification.
 	StatusPendingConfirmation Status = "pending_confirmation"
@@ -121,15 +124,14 @@ type Manifest struct {
 }
 
 // New returns a manifest for a disc that was just detected: a fresh UUID, the
-// current time as DetectedAt, the package version, and status
-// pending_confirmation. RippedAt is left zero; the caller sets it once ripping
-// actually starts.
+// current time as DetectedAt, the package version, and status identifying.
+// RippedAt is left zero; the caller sets it once ripping actually starts.
 func New(discType DiscType, device string) *Manifest {
 	return &Manifest{
 		ID:         newUUID(),
 		AMAVersion: Version,
 		DetectedAt: time.Now().UTC(),
-		Status:     StatusPendingConfirmation,
+		Status:     StatusIdentifying,
 		Disc: Disc{
 			Type:   discType,
 			Device: device,
@@ -218,6 +220,9 @@ type Disc struct {
 	// Label is the volume label. CDs have none, so it marshals to null.
 	Label  *string `json:"label"`
 	Device string  `json:"device"`
+	// MBDiscID is a CD's MusicBrainz disc ID (computed from its TOC), set
+	// once whipper has read the disc. CD only.
+	MBDiscID string `json:"mb_disc_id,omitempty"`
 }
 
 // Identification records how the disc was identified and against what.
@@ -250,7 +255,8 @@ type Identification struct {
 
 	Confirmed   bool       `json:"confirmed"`
 	ConfirmedAt *time.Time `json:"confirmed_at,omitempty"`
-	// ConfirmedBy is "user" or "auto"; absent on CD manifests.
+	// ConfirmedBy is "user" or "auto". A CD is auto-confirmed only when its
+	// disc ID matches exactly one MusicBrainz release.
 	ConfirmedBy string `json:"confirmed_by,omitempty"`
 }
 

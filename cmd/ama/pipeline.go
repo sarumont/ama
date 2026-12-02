@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sarumont/ama/internal/bluray"
+	"github.com/sarumont/ama/internal/cd"
 	"github.com/sarumont/ama/internal/disc"
 	"github.com/sarumont/ama/internal/identify"
 	"github.com/sarumont/ama/internal/manifest"
@@ -88,6 +89,10 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 			mm.Identification.ConfirmedAt = &now
 			mm.Identification.ConfirmedBy = "auto"
 			mm.Status = manifest.StatusRipping
+		} else if mm.Status == manifest.StatusIdentifying {
+			// Only from identifying: a BDMV read error above has already
+			// moved it to error, which must stick.
+			mm.Status = manifest.StatusPendingConfirmation
 		}
 		return nil
 	})
@@ -380,13 +385,14 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 	}
 
 	err = manifest.Update(path, func(mm *manifest.Manifest) error {
-		mm.Identification.Candidates = mbReleasesToManifest(lookup.Releases)
+		applyCDLookup(mm, lookup, time.Now().UTC())
 		return nil
 	})
 	if err != nil {
 		recordError(path, d.log, "recording CD candidates", err)
 		return
 	}
+	d.log.Info("CD identified", "disc_id", lookup.DiscID, "releases", len(lookup.Releases), "auto_confirmed", len(lookup.Releases) == 1)
 	if len(lookup.Releases) == 0 {
 		recordWarning(path, d.log, fmt.Sprintf(
 			"no MusicBrainz release found for disc id %s; manual entry required", lookup.DiscID))
@@ -488,6 +494,33 @@ func mbReleasesToManifest(releases []musicbrainz.Release) []manifest.Candidate {
 		})
 	}
 	return out
+}
+
+// applyCDLookup records Identify's result on mm: the disc ID and candidate
+// releases. A disc ID is an exact TOC fingerprint, so when it matches exactly
+// one release that release is auto-confirmed and the rip proceeds; with
+// several (regional pressings, reissues) or none, it waits for the user. A
+// manifest the user already confirmed in the meantime is left confirmed.
+func applyCDLookup(mm *manifest.Manifest, lookup *cd.LookupResult, now time.Time) {
+	mm.Disc.MBDiscID = lookup.DiscID
+	mm.Identification.Candidates = mbReleasesToManifest(lookup.Releases)
+	if mm.Identification.Confirmed {
+		return
+	}
+	if len(lookup.Releases) != 1 {
+		mm.Status = manifest.StatusPendingConfirmation
+		return
+	}
+	r := lookup.Releases[0]
+	mm.Identification.MBReleaseID = r.MBReleaseID
+	mm.Identification.MBReleaseGroupID = r.MBReleaseGroupID
+	mm.Identification.Artist = r.Artist
+	mm.Identification.Album = r.Album
+	mm.Identification.Year = r.Year
+	mm.Identification.Confirmed = true
+	mm.Identification.ConfirmedAt = &now
+	mm.Identification.ConfirmedBy = "auto"
+	mm.Status = manifest.StatusRipping
 }
 
 func findRelease(releases []musicbrainz.Release, mbReleaseID string) (musicbrainz.Release, bool) {
