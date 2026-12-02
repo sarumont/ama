@@ -38,4 +38,20 @@ if [ -x /opt/makemkv/bin/makemkvcon ]; then
     fi
 fi
 
-exec gosu ama:ama "$@"
+# Carry compose `group_add:` GIDs (e.g. the host's cdrom/optical GID) over to
+# ama. They are supplementary groups of this root process only; gosu rebuilds
+# the group list from /etc/group, so ama must be a member there. GIDs with no
+# name in the image get a placeholder group.
+for gid in $(id -G); do
+    [ "$gid" = 0 ] && continue
+    name="$(getent group "$gid" | cut -d: -f1)"
+    if [ -z "$name" ]; then
+        name="host-$gid"
+        groupadd -g "$gid" "$name"
+    fi
+    usermod -aG "$name" ama
+done
+
+# Bare user, not ama:ama — gosu only loads supplementary groups (cdrom,
+# video, the group_add GIDs above) when no group is given explicitly.
+exec gosu ama "$@"

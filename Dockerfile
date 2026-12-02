@@ -285,7 +285,7 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -fsS "http://127.0.0.1:${AMA_WEB_PORT:-8080}/" >/dev/null || exit 1
 
-# Root at start (see docker-entrypoint.sh); it drops to ama:ama via gosu
+# Root at start (see docker-entrypoint.sh); it drops to ama via gosu
 # before exec'ing the daemon, so SIGTERM still reaches ama directly — gosu
 # and the entrypoint script's own `exec` each replace the process image
 # rather than forking, so ama ends up running as PID 1 in practice.
