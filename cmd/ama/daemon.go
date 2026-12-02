@@ -45,6 +45,8 @@ var userAgent = "ama/" + manifest.Version + " ( https://github.com/sarumont/ama 
 type daemon struct {
 	cfg *config.Config
 	log *slog.Logger
+	// ripLog tees log into the active rip's log file; see startRipLog.
+	ripLog *ripLog
 
 	web      *web.Server
 	detector *disc.Detector
@@ -68,10 +70,17 @@ type daemon struct {
 // happens in run, once, so a construction failure (e.g. a bad web.Options)
 // is reported before anything is listening or polling.
 func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
+	// The web server keeps the plain logger: it logs every request, and the
+	// queue page's HTMX status polling would otherwise flood a rip's log.
 	webServer, err := web.New(web.Options{Config: cfg, Logger: log})
 	if err != nil {
 		return nil, fmt.Errorf("web: %w", err)
 	}
+
+	// Every client below logs through this wrapped logger, so their output
+	// lands in the active rip's log file too.
+	rl := &ripLog{}
+	log = slog.New(rl.handler(log.Handler()))
 
 	httpClient := &http.Client{Timeout: httpTimeout}
 
@@ -85,6 +94,7 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	d := &daemon{
 		cfg:              cfg,
 		log:              log,
+		ripLog:           rl,
 		web:              webServer,
 		detector:         disc.New(cfg.Disc.Device, time.Duration(cfg.Disc.PollInterval)*time.Second, nil, staleAfterNotReady),
 		bluray:           blurayClient,
@@ -314,6 +324,11 @@ func relocate(root string, m *manifest.Manifest, oldPath string) (newPath string
 	if err := manifest.Write(newPath, m); err != nil {
 		return oldPath, fmt.Errorf("writing manifest at its confirmed location %s: %w", newPath, err)
 	}
+	// Move the rip's log beside the manifest. Renaming keeps any open handle
+	// (startRipLog) writing to the same file, now at its new path.
+	// Best-effort: losing the log must not abort the rip, and the caller
+	// treats any error here as fatal.
+	_ = os.Rename(manifest.LogPath(oldPath), manifest.LogPath(newPath))
 	oldDir := parentDir(oldPath)
 	if err := removeFileAndEmptyDir(oldPath, oldDir); err != nil {
 		// The manifest already exists (and is authoritative) at newPath, so
@@ -322,6 +337,21 @@ func relocate(root string, m *manifest.Manifest, oldPath string) (newPath string
 		return newPath, fmt.Errorf("cleaning up pre-confirmation manifest at %s: %w", oldPath, err)
 	}
 	return newPath, nil
+}
+
+// startRipLog starts teeing the daemon's log into the rip log beside the
+// manifest at manifestPath, returning the func that stops it. Failing to open
+// the file only costs that rip its log, so it is a warning, not a rip error.
+func (d *daemon) startRipLog(manifestPath string) (stop func()) {
+	if d.ripLog == nil {
+		return func() {}
+	}
+	stop, err := d.ripLog.start(manifest.LogPath(manifestPath))
+	if err != nil {
+		d.log.Warn("rip log unavailable", "err", err)
+		return func() {}
+	}
+	return stop
 }
 
 func recordError(path string, log *slog.Logger, context string, err error) {

@@ -46,6 +46,7 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		d.log.Error("writing initial manifest", "device", device, "err", err)
 		return
 	}
+	defer d.startRipLog(path)()
 	d.log.Info("blu-ray disc detected", "device", device, "label", label, "manifest", path)
 
 	switch {
@@ -369,6 +370,7 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 		d.log.Error("writing initial manifest", "device", device, "err", err)
 		return
 	}
+	defer d.startRipLog(path)()
 	d.log.Info("CD detected", "device", device, "manifest", path)
 
 	lookup, err := d.cd.Identify(ctx, device)
