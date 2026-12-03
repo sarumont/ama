@@ -26,6 +26,10 @@ import (
 // DefaultBaseURL is the MusicBrainz web service v2 root.
 const DefaultBaseURL = "https://musicbrainz.org/ws/2"
 
+// coverArtBaseURL is the Cover Art Archive root that Release.CoverArtURL
+// points into.
+const coverArtBaseURL = "https://coverartarchive.org"
+
 // defaultTimeout bounds a single request when the caller does not supply its
 // own http.Client.
 const defaultTimeout = 10 * time.Second
@@ -108,6 +112,9 @@ type Release struct {
 	TrackCount    int
 	Label         string
 	CatalogNumber string
+	// CoverArtURL is a 250px thumbnail of the release's front cover on the
+	// Cover Art Archive, or empty when the release has no front cover there.
+	CoverArtURL string
 	// Tracks is the track list of whichever medium on this release matched
 	// the queried disc ID.
 	Tracks []Track
@@ -179,11 +186,18 @@ type releaseJSON struct {
 	Country        string             `json:"country"`
 	Status         string             `json:"status"`
 	Barcode        string             `json:"barcode"`
+	CoverArt       coverArtJSON       `json:"cover-art-archive"`
 	Packaging      string             `json:"packaging"`
 	LabelInfo      []labelInfoJSON    `json:"label-info"`
 	ReleaseGroup   releaseGroupJSON   `json:"release-group"`
 	ArtistCredit   []artistCreditJSON `json:"artist-credit"`
 	Media          []mediumJSON       `json:"media"`
+}
+
+// coverArtJSON is the release's Cover Art Archive summary, which MusicBrainz
+// includes on every release.
+type coverArtJSON struct {
+	Front bool `json:"front"`
 }
 
 type labelInfoJSON struct {
@@ -241,6 +255,9 @@ func (r releaseJSON) toRelease(discID string) Release {
 		Status:           r.Status,
 		Barcode:          r.Barcode,
 		Packaging:        r.Packaging,
+	}
+	if r.CoverArt.Front {
+		rel.CoverArtURL = coverArtBaseURL + "/release/" + r.ID + "/front-250"
 	}
 	var firstLabelInfo *labelInfoJSON
 	for i := range r.LabelInfo {

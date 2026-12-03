@@ -178,11 +178,12 @@ the other is left in its zero state. CD rips omit both blocks entirely.
     "mb_release_group_id": "...",
     "artist": "Jamestown Revival",
     "album": "The Education of a Wandering Man",
+    "cover_art_url": "https://coverartarchive.org/release/.../front-250",
     "year": 2014,
     "confirmed": true,
     "confirmed_at": "...",
     "candidates": [
-      { "mb_release_id": "b3f0a4a1-4d05-4f2e-9c39-1f0d4a2f8c11", "mb_release_group_id": "6a1e9c2d-0f77-4a1b-8ef3-2b7c5d9e0a44", "artist": "Jamestown Revival", "album": "The Education of a Wandering Man (Early CD pressing)", "year": 2014, "date": "2014-06-10", "country": "US", "status": "Official", "barcode": "888750534922", "packaging": "Digipak", "format": "CD", "media_position": 1, "track_count": 12, "label": "Republic Records", "catalog_number": "88875053492", "score": 0 }
+      { "mb_release_id": "b3f0a4a1-4d05-4f2e-9c39-1f0d4a2f8c11", "mb_release_group_id": "6a1e9c2d-0f77-4a1b-8ef3-2b7c5d9e0a44", "artist": "Jamestown Revival", "album": "The Education of a Wandering Man (Early CD pressing)", "year": 2014, "date": "2014-06-10", "country": "US", "status": "Official", "barcode": "888750534922", "packaging": "Digipak", "format": "CD", "media_position": 1, "track_count": 12, "label": "Republic Records", "catalog_number": "88875053492", "cover_art_url": "https://coverartarchive.org/release/b3f0a4a1-4d05-4f2e-9c39-1f0d4a2f8c11/front-250", "score": 0 }
     ]
   },
 

@@ -59,6 +59,7 @@ func TestByDiscIDReturnsReleases(t *testing.T) {
 			TrackCount:       2,
 			Label:            "Republic Records",
 			CatalogNumber:    "88875053492",
+			CoverArtURL:      "https://coverartarchive.org/release/22222222-2222-2222-2222-222222222222/front-250",
 			Tracks: []Track{
 				{Number: 1, Title: "Where I Need to Be", DurationSeconds: 207},
 				{Number: 2, Title: "California (Cast Iron Soul)", DurationSeconds: 231},
@@ -278,7 +279,7 @@ func equalRelease(a, b Release) bool {
 		a.Date != b.Date || a.Country != b.Country || a.Status != b.Status ||
 		a.Barcode != b.Barcode || a.Packaging != b.Packaging || a.Format != b.Format ||
 		a.MediaPosition != b.MediaPosition || a.TrackCount != b.TrackCount ||
-		a.Label != b.Label || a.CatalogNumber != b.CatalogNumber {
+		a.Label != b.Label || a.CatalogNumber != b.CatalogNumber || a.CoverArtURL != b.CoverArtURL {
 		return false
 	}
 	if len(a.Tracks) != len(b.Tracks) {

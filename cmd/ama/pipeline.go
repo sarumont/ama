@@ -503,6 +503,7 @@ func mbReleasesToManifest(releases []musicbrainz.Release) []manifest.Candidate {
 			TrackCount:       r.TrackCount,
 			Label:            r.Label,
 			CatalogNumber:    r.CatalogNumber,
+			CoverArtURL:      r.CoverArtURL,
 		})
 	}
 	return out
@@ -529,6 +530,7 @@ func applyCDLookup(mm *manifest.Manifest, lookup *cd.LookupResult, now time.Time
 	mm.Identification.Artist = r.Artist
 	mm.Identification.Album = r.Album
 	mm.Identification.Year = r.Year
+	mm.Identification.CoverArtURL = r.CoverArtURL
 	mm.Identification.Confirmed = true
 	mm.Identification.ConfirmedAt = &now
 	mm.Identification.ConfirmedBy = "auto"

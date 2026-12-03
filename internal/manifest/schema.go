@@ -249,6 +249,9 @@ type Identification struct {
 	MBReleaseGroupID string `json:"mb_release_group_id,omitempty"`
 	Artist           string `json:"artist,omitempty"`
 	Album            string `json:"album,omitempty"`
+	// CoverArtURL is the confirmed release's front cover thumbnail on the
+	// Cover Art Archive, omitted when it has none.
+	CoverArtURL string `json:"cover_art_url,omitempty"`
 
 	// Year is the release year of the movie or album, omitted while unknown.
 	Year int `json:"year,omitempty"`
@@ -288,6 +291,7 @@ type Candidate struct {
 	TrackCount       int    `json:"track_count,omitempty"`
 	Label            string `json:"label,omitempty"`
 	CatalogNumber    string `json:"catalog_number,omitempty"`
+	CoverArtURL      string `json:"cover_art_url,omitempty"`
 
 	// Shared.
 	Year  int     `json:"year,omitempty"`

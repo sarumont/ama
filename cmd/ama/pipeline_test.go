@@ -196,10 +196,10 @@ func TestCandidatesToManifest(t *testing.T) {
 
 func TestMBReleasesToManifest(t *testing.T) {
 	releases := []musicbrainz.Release{
-		{MBReleaseID: "aaa", MBReleaseGroupID: "bbb", Artist: "Jamestown Revival", Album: "Utah (US pressing) (Disc 2 of 2)", Year: 2016, Date: "2016-05-13", Country: "US", Status: "Official", Barcode: "123456789", Packaging: "Digipak", Format: "CD", MediaPosition: 2, TrackCount: 10, Label: "Label", CatalogNumber: "CAT1"},
+		{MBReleaseID: "aaa", MBReleaseGroupID: "bbb", Artist: "Jamestown Revival", Album: "Utah (US pressing) (Disc 2 of 2)", Year: 2016, Date: "2016-05-13", Country: "US", Status: "Official", Barcode: "123456789", Packaging: "Digipak", Format: "CD", MediaPosition: 2, TrackCount: 10, Label: "Label", CatalogNumber: "CAT1", CoverArtURL: "https://coverartarchive.org/release/aaa/front-250"},
 	}
 	want := []manifest.Candidate{
-		{MBReleaseID: "aaa", MBReleaseGroupID: "bbb", Artist: "Jamestown Revival", Album: "Utah (US pressing) (Disc 2 of 2)", Year: 2016, Date: "2016-05-13", Country: "US", Status: "Official", Barcode: "123456789", Packaging: "Digipak", Format: "CD", MediaPosition: 2, TrackCount: 10, Label: "Label", CatalogNumber: "CAT1"},
+		{MBReleaseID: "aaa", MBReleaseGroupID: "bbb", Artist: "Jamestown Revival", Album: "Utah (US pressing) (Disc 2 of 2)", Year: 2016, Date: "2016-05-13", Country: "US", Status: "Official", Barcode: "123456789", Packaging: "Digipak", Format: "CD", MediaPosition: 2, TrackCount: 10, Label: "Label", CatalogNumber: "CAT1", CoverArtURL: "https://coverartarchive.org/release/aaa/front-250"},
 	}
 	if got := mbReleasesToManifest(releases); !reflect.DeepEqual(got, want) {
 		t.Errorf("mbReleasesToManifest() = %+v, want %+v", got, want)
@@ -242,7 +242,7 @@ func TestSubtitlesToManifest(t *testing.T) {
 func TestApplyCDLookup(t *testing.T) {
 	now := time.Date(2026, 12, 2, 21, 0, 0, 0, time.UTC)
 	rel := func(id, artist, album string) musicbrainz.Release {
-		return musicbrainz.Release{MBReleaseID: id, MBReleaseGroupID: "g-" + id, Artist: artist, Album: album, Year: 2014}
+		return musicbrainz.Release{MBReleaseID: id, MBReleaseGroupID: "g-" + id, Artist: artist, Album: album, Year: 2014, CoverArtURL: "cover-" + id}
 	}
 	tests := []struct {
 		name          string
@@ -280,7 +280,7 @@ func TestApplyCDLookup(t *testing.T) {
 			if tt.name == "one match auto-confirms" {
 				id := m.Identification
 				if id.ConfirmedBy != "auto" || id.ConfirmedAt == nil || !id.ConfirmedAt.Equal(now) ||
-					id.Artist != "Jamestown Revival" || id.Album != "Wandering Man" || id.Year != 2014 || id.MBReleaseGroupID != "g-r1" {
+					id.Artist != "Jamestown Revival" || id.Album != "Wandering Man" || id.Year != 2014 || id.MBReleaseGroupID != "g-r1" || id.CoverArtURL != "cover-r1" {
 					t.Errorf("auto-confirmed identification = %+v", id)
 				}
 			}

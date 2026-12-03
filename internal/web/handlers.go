@@ -119,6 +119,7 @@ type statusView struct {
 	Device     string
 	DiscType   string
 	Title      string // BD title, or "Artist — Album" for CD; "" if not yet identified
+	CoverArt   string // confirmed CD release's cover thumbnail URL; "" if none
 	Year       int
 	TrackCount int
 	OCRDone    int
@@ -135,6 +136,7 @@ func buildStatusView(m *manifest.Manifest) statusView {
 		Device:     m.Disc.Device,
 		DiscType:   string(m.Disc.Type),
 		Year:       m.Identification.Year,
+		CoverArt:   m.Identification.CoverArtURL,
 		TrackCount: len(m.Tracks),
 		Warnings:   m.Warnings,
 		Errors:     m.Errors,
@@ -653,6 +655,7 @@ func buildCDConfirmMutation(r *http.Request, m *manifest.Manifest) (func(*manife
 			mm.Identification.Artist = c.Artist
 			mm.Identification.Album = c.Album
 			mm.Identification.Year = c.Year
+			mm.Identification.CoverArtURL = c.CoverArtURL
 		}, nil
 	}
 	if query := strings.TrimSpace(r.FormValue("query")); query != "" {
@@ -871,6 +874,7 @@ type historyRow struct {
 	ID                    string
 	DiscType              string
 	Title                 string // "Title (Year)" for BD, "Artist — Album (Year)" for CD
+	CoverArt              string // CD release cover thumbnail URL; "" if none
 	DetectedAtShort       string // history table column; detail page shows full RFC3339
 	RippedAtDisplay       string
 	Status                string
@@ -900,6 +904,7 @@ func historyRows(entries []manifestEntry) []historyRow {
 			MainFeature:      m.Output.MainFeature,
 			ProcessedFeature: m.Output.ProcessedFeature,
 			Title:            historyTitle(m),
+			CoverArt:         m.Identification.CoverArtURL,
 		}
 		if m.Disc.Type != manifest.DiscTypeCD && m.Radarr != nil {
 			row.HasRadarr = true

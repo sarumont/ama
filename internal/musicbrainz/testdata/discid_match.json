@@ -8,6 +8,7 @@
       "country": "US",
       "status": "Official",
       "barcode": "888750534922",
+      "cover-art-archive": { "artwork": true, "front": true, "back": false, "count": 1, "darkened": false },
       "packaging": "Digipak",
       "label-info": [
         { "label": { "name": "Sparse Label" } },
@@ -48,6 +49,7 @@
       "country": "US",
       "status": "Official",
       "barcode": "888750535220",
+      "cover-art-archive": { "artwork": false, "front": false, "back": false, "count": 0, "darkened": false },
       "packaging": "Jewel Case",
       "label-info": [
         { "catalog-number": "88875053522", "label": { "name": "Republic Records" } }
