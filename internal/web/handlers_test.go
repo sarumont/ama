@@ -1039,7 +1039,27 @@ func TestHandleDeleteRip(t *testing.T) {
 			wantLink: true,
 		},
 		{
-			name: "symlink escaping the root is not followed",
+			name: "nested roots: pruning stops at the inner root",
+			setup: func(t *testing.T) (string, string, string) {
+				music := t.TempDir()
+				movies := filepath.Join(music, "movies")
+				copyFile(t,
+					filepath.Join(testdataMovies, "Iron Man 3 (2013)", "Iron Man 3 (2013).manifest.json"),
+					filepath.Join(movies, "Iron Man 3 (2013)", "Iron Man 3 (2013).manifest.json"))
+				for _, f := range []string{"title_t00.mkv", "extras/t01.mkv", "Iron Man 3 (2013).rip.txt"} {
+					writeFile(t, filepath.Join(movies, "Iron Man 3 (2013)", f), "x")
+				}
+				return movies, music, ironMan
+			},
+			wantCode: http.StatusOK,
+			wantGone: []string{"m:Iron Man 3 (2013)"},
+			wantKept: []string{"m:"},
+			wantLink: true,
+		},
+		{
+			// WalkDir does not descend a symlinked directory, so the
+			// manifest behind it is never found at all.
+			name: "manifest behind a symlinked dir escaping the root is not found",
 			setup: func(t *testing.T) (string, string, string) {
 				outside := copyFixtureDir(t, testdataMovies+"/Iron Man 3 (2013)")
 				root := t.TempDir()
@@ -1139,15 +1159,30 @@ func copyFile(t *testing.T, src, dst string) {
 }
 
 func TestHandleDeleteRipRejectsCrossOrigin(t *testing.T) {
-	movies := copyFixtureDir(t, testdataMovies+"/Iron Man 3 (2013)")
+	movies := copyFixtureDir(t, testdataMovies)
 	srv := newHandlerTestServer(t, movies, "")
+	dir := filepath.Join(movies, "Iron Man 3 (2013)")
 
-	req := httptest.NewRequest(http.MethodDelete, "/history/11111111-1111-1111-1111-111111111111", nil)
-	req.Header.Set("Sec-Fetch-Site", "cross-site")
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", rec.Code)
+	// Cross-site is refused and leaves the rip alone; same-origin (the
+	// positive control) goes through, proving the refusal came from
+	// CrossOriginProtection rather than another check.
+	for _, tc := range []struct {
+		site     string
+		wantCode int
+		wantKept bool
+	}{
+		{"cross-site", http.StatusForbidden, true},
+		{"same-origin", http.StatusOK, false},
+	} {
+		req := httptest.NewRequest(http.MethodDelete, "/history/11111111-1111-1111-1111-111111111111", nil)
+		req.Header.Set("Sec-Fetch-Site", tc.site)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != tc.wantCode {
+			t.Fatalf("%s: status = %d, want %d; body: %s", tc.site, rec.Code, tc.wantCode, rec.Body.String())
+		}
+		if _, err := os.Stat(dir); (err == nil) != tc.wantKept {
+			t.Errorf("%s: rip dir exists = %v, want %v", tc.site, err == nil, tc.wantKept)
+		}
 	}
-	readManifest(t, movies, "11111111-1111-1111-1111-111111111111") // still there
 }

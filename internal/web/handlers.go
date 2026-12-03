@@ -1045,7 +1045,9 @@ func (s *Server) ripTarget(entry manifestEntry) (ripTarget, error) {
 		if isWithin(realDir, realRoot) {
 			return ripTarget{}, fmt.Errorf("%s is or contains the output root %s", realDir, r)
 		}
-		if isWithin(realRoot, realDir) {
+		// With nested roots keep the deepest, so pruning emptied parents
+		// in handleDelete never removes an inner root.
+		if isWithin(realRoot, realDir) && len(realRoot) > len(t.Root) {
 			t.Root = realRoot
 		}
 	}
@@ -1153,16 +1155,23 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Delete under the manifest's write lock, re-checking it there; the
-	// mutator always errors so Update never writes the manifest back.
+	// Delete under the manifest's write lock, re-running every check there;
+	// the mutator always errors so Update never writes the manifest back.
 	err := manifest.Update(entry.Path, func(mm *manifest.Manifest) error {
 		switch {
 		case mm.ID != entry.Manifest.ID:
 			return errRipReplaced
-		case !isLocked(mm):
+		case !isLocked(mm), s.busy():
 			return errRipActive
 		}
-		return removeRipDir(target)
+		again, err := s.ripTarget(entry)
+		if err != nil {
+			return fmt.Errorf("%w: %v", errRipReplaced, err)
+		}
+		if again.Dir != target.Dir {
+			return errRipReplaced
+		}
+		return removeRipDir(s, again)
 	})
 	switch {
 	case errors.Is(err, errRipDeleted):
@@ -1190,7 +1199,10 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 // manifest, then t.Dir itself, returning errRipDeleted on success. Keeping
 // the manifest until last means a partial failure (a busy or unwritable
 // file) leaves the rip listed, so the delete can be retried from the UI.
-func removeRipDir(t ripTarget) error {
+// Once the manifest is gone the rip is deleted; failing to remove the then
+// (normally) empty t.Dir is only logged — a manifest-less directory no
+// longer blocks a re-rip.
+func removeRipDir(s *Server, t ripTarget) error {
 	children, err := os.ReadDir(t.Dir)
 	if err != nil {
 		return err
@@ -1206,7 +1218,7 @@ func removeRipDir(t ripTarget) error {
 		return err
 	}
 	if err := os.Remove(t.Dir); err != nil {
-		return err
+		s.log.Warn("rip deleted but its directory remains", "dir", t.Dir, "err", err)
 	}
 	return errRipDeleted
 }
