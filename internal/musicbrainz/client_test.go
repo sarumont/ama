@@ -85,6 +85,42 @@ func TestByDiscIDReturnsReleases(t *testing.T) {
 	}
 }
 
+// TestByDiscIDAlbumMatchesWhipperReleaseTitle pins Album to whipper's %d
+// rendering (disambiguation, disc N of M, medium title) and Tracks to the
+// medium the disc ID actually matched, not the release's first medium.
+func TestByDiscIDAlbumMatchesWhipperReleaseTitle(t *testing.T) {
+	body := fixture(t, "discid_multidisc.json")
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	})
+
+	releases, err := client.ByDiscID(context.Background(), "fycwEKoS8tQPZ0v307GDz3bEytA-")
+	if err != nil {
+		t.Fatalf("ByDiscID: %v", err)
+	}
+
+	disc2 := []Track{{Number: 1, Title: "Where Boys Fear to Tread", DurationSeconds: 262}}
+	want := []struct {
+		album  string
+		tracks []Track
+	}{
+		{"Mellon Collie and the Infinite Sadness (Disc 2 of 2): Twilight to Starlight", disc2},
+		{"Mellon Collie and the Infinite Sadness (30th anniversary edition, remastered) (Disc 2 of 4): Twilight to Starlight", disc2},
+		{"Weezer (Gold Album)", []Track{{Number: 1, Title: "My Name Is Jonas", DurationSeconds: 205}}},
+	}
+	if len(releases) != len(want) {
+		t.Fatalf("ByDiscID returned %d releases, want %d", len(releases), len(want))
+	}
+	for i, w := range want {
+		if releases[i].Album != w.album {
+			t.Errorf("releases[%d].Album = %q, want %q", i, releases[i].Album, w.album)
+		}
+		if !slices.Equal(releases[i].Tracks, w.tracks) {
+			t.Errorf("releases[%d].Tracks = %+v, want %+v", i, releases[i].Tracks, w.tracks)
+		}
+	}
+}
+
 func TestByDiscIDNotFoundIsNotAnError(t *testing.T) {
 	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)

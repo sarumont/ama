@@ -1,0 +1,61 @@
+{
+  "releases": [
+    {
+      "id": "51367f4f-20ee-4624-a204-416492170e5a",
+      "title": "Mellon Collie and the Infinite Sadness",
+      "disambiguation": "",
+      "date": "1995-10-23",
+      "release-group": { "id": "fc4de4e9-6f8e-3fd8-81b9-7d6ae3e9d8c4" },
+      "artist-credit": [{ "name": "The Smashing Pumpkins", "joinphrase": "" }],
+      "media": [
+        {
+          "position": 1,
+          "title": "Dawn to Dusk",
+          "discs": [{ "id": "0OZyYggx62noBVdyLWB7sSqqJ7M-" }],
+          "tracks": [{ "number": "1", "title": "Mellon Collie and the Infinite Sadness", "length": 172000 }]
+        },
+        {
+          "position": 2,
+          "title": "Twilight to Starlight",
+          "discs": [{ "id": "fycwEKoS8tQPZ0v307GDz3bEytA-" }],
+          "tracks": [{ "number": "1", "title": "Where Boys Fear to Tread", "length": 262000 }]
+        }
+      ]
+    },
+    {
+      "id": "7b185a14-de8c-4b60-bb15-e287c6c110e9",
+      "title": "Mellon Collie and the Infinite Sadness",
+      "disambiguation": "30th anniversary edition, remastered",
+      "date": "2025",
+      "release-group": { "id": "fc4de4e9-6f8e-3fd8-81b9-7d6ae3e9d8c4" },
+      "artist-credit": [{ "name": "The Smashing Pumpkins", "joinphrase": "" }],
+      "media": [
+        { "position": 1, "title": "Dawn to Dusk", "discs": [{ "id": "0OZyYggx62noBVdyLWB7sSqqJ7M-" }], "tracks": [] },
+        {
+          "position": 2,
+          "title": "Twilight to Starlight",
+          "discs": [{ "id": "fycwEKoS8tQPZ0v307GDz3bEytA-" }],
+          "tracks": [{ "number": "1", "title": "Where Boys Fear to Tread", "length": 262000 }]
+        },
+        { "position": 3, "title": "Live Infinite Sadness Tour (U.S. 1996)", "discs": [], "tracks": [] },
+        { "position": 4, "title": "Live Infinite Sadness Tour (U.S. 1996)", "discs": [], "tracks": [] }
+      ]
+    },
+    {
+      "id": "88888888-8888-8888-8888-888888888888",
+      "title": "Weezer",
+      "disambiguation": "Gold Album",
+      "date": "1994",
+      "release-group": { "id": "99999999-9999-9999-9999-999999999999" },
+      "artist-credit": [{ "name": "Weezer", "joinphrase": "" }],
+      "media": [
+        {
+          "position": 1,
+          "title": "",
+          "discs": [{ "id": "fycwEKoS8tQPZ0v307GDz3bEytA-" }],
+          "tracks": [{ "number": "1", "title": "My Name Is Jonas", "length": 205000 }]
+        }
+      ]
+    }
+  ]
+}
