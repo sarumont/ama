@@ -97,7 +97,17 @@ type Release struct {
 	Album string
 	// Year is the release date's year component, or 0 when MusicBrainz has
 	// no usable date for this release.
-	Year int
+	Year          int
+	Date          string
+	Country       string
+	Status        string
+	Barcode       string
+	Packaging     string
+	Format        string
+	MediaPosition int
+	TrackCount    int
+	Label         string
+	CatalogNumber string
 	// Tracks is the track list of whichever medium on this release matched
 	// the queried disc ID.
 	Tracks []Track
@@ -166,9 +176,23 @@ type releaseJSON struct {
 	Title          string             `json:"title"`
 	Disambiguation string             `json:"disambiguation"`
 	Date           string             `json:"date"`
+	Country        string             `json:"country"`
+	Status         string             `json:"status"`
+	Barcode        string             `json:"barcode"`
+	Packaging      string             `json:"packaging"`
+	LabelInfo      []labelInfoJSON    `json:"label-info"`
 	ReleaseGroup   releaseGroupJSON   `json:"release-group"`
 	ArtistCredit   []artistCreditJSON `json:"artist-credit"`
 	Media          []mediumJSON       `json:"media"`
+}
+
+type labelInfoJSON struct {
+	CatalogNumber string    `json:"catalog-number"`
+	Label         labelJSON `json:"label"`
+}
+
+type labelJSON struct {
+	Name string `json:"name"`
 }
 
 type releaseGroupJSON struct {
@@ -183,10 +207,12 @@ type artistCreditJSON struct {
 }
 
 type mediumJSON struct {
-	Position int         `json:"position"`
-	Title    string      `json:"title"`
-	Discs    []discJSON  `json:"discs"`
-	Tracks   []trackJSON `json:"tracks"`
+	Position   int         `json:"position"`
+	Title      string      `json:"title"`
+	Format     string      `json:"format"`
+	TrackCount int         `json:"track-count"`
+	Discs      []discJSON  `json:"discs"`
+	Tracks     []trackJSON `json:"tracks"`
 }
 
 type discJSON struct {
@@ -202,14 +228,30 @@ type trackJSON struct {
 
 // toRelease converts the wire shape into AMA's own domain type. A disc ID
 // lookup returns every medium of a multi-disc release, so the medium whose
-// discs include discID is the one used for Tracks and Album's disc suffix.
+// discs include discID is the one used for tracks and release details.
 func (r releaseJSON) toRelease(discID string) Release {
 	rel := Release{
 		MBReleaseID:      r.ID,
 		MBReleaseGroupID: r.ReleaseGroup.ID,
 		Artist:           joinArtistCredit(r.ArtistCredit),
 		Album:            r.Title,
+		Date:             r.Date,
 		Year:             parseYear(r.Date),
+		Country:          r.Country,
+		Status:           r.Status,
+		Barcode:          r.Barcode,
+		Packaging:        r.Packaging,
+	}
+	for _, info := range r.LabelInfo {
+		if rel.Label == "" {
+			rel.Label = info.Label.Name
+		}
+		if rel.CatalogNumber == "" {
+			rel.CatalogNumber = info.CatalogNumber
+		}
+		if rel.Label != "" && rel.CatalogNumber != "" {
+			break
+		}
 	}
 	if r.Disambiguation != "" {
 		rel.Album += " (" + r.Disambiguation + ")"
@@ -221,6 +263,9 @@ func (r releaseJSON) toRelease(discID string) Release {
 		if medium.Title != "" {
 			rel.Album += ": " + medium.Title
 		}
+		rel.Format = medium.Format
+		rel.MediaPosition = medium.Position
+		rel.TrackCount = medium.TrackCount
 		rel.Tracks = make([]Track, 0, len(medium.Tracks))
 		for _, t := range medium.Tracks {
 			number, _ := strconv.Atoi(t.Number) // best-effort; 0 for non-numeric
@@ -298,7 +343,7 @@ func (c *Client) ByDiscID(ctx context.Context, discID string) ([]Release, error)
 // byDiscIDOnce makes a single GET /discid/{id} request; see ByDiscID.
 func (c *Client) byDiscIDOnce(ctx context.Context, discID string) ([]Release, error) {
 	params := url.Values{}
-	params.Set("inc", "recordings+artist-credits+release-groups")
+	params.Set("inc", "recordings+artist-credits+release-groups+labels")
 	params.Set("fmt", "json")
 	endpoint := c.baseURL + "/discid/" + url.PathEscape(discID) + "?" + params.Encode()
 

@@ -8,14 +8,15 @@
   "disc": {
     "type": "cd",
     "label": null,
-    "device": "/dev/sr0"
+    "device": "/dev/sr0",
+    "mb_disc_id": "T3STmatchD1scIDXXXXXXXXXXXX-"
   },
 
   "identification": {
     "method": "musicbrainz",
     "confirmed": false,
     "candidates": [
-      { "mb_release_id": "aaaa1111-1111-1111-1111-111111111111", "mb_release_group_id": "bbbb2222-2222-2222-2222-222222222222", "artist": "Pending Artist", "album": "Pending Album", "year": 2020, "score": 0.8 }
+      { "mb_release_id": "aaaa1111-1111-1111-1111-111111111111", "mb_release_group_id": "bbbb2222-2222-2222-2222-222222222222", "artist": "Pending Artist", "album": "Pending Album (Early pressing) (Disc 2 of 2)", "year": 2020, "date": "2020-06-01", "country": "US", "status": "Official", "barcode": "123456789", "packaging": "Jewel Case", "format": "CD", "media_position": 2, "track_count": 1, "label": "Pending Label", "catalog_number": "CAT-1", "score": 0.8 }
     ]
   },
 
