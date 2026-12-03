@@ -1004,12 +1004,17 @@ func (s *Server) handleHistoryDetail(w http.ResponseWriter, r *http.Request) {
 //   - after resolving symlinks it must lie strictly inside a configured root
 //     and must not be or contain any configured root;
 //   - it must not hold any other *.manifest.json (parseable or not);
-//   - the rip must be complete or error (isLocked) and the daemon must not
-//     be processing a disc (Options.Busy) — a manifest can read error while
-//     its pipeline is still writing — else 409. Status and id are re-checked
-//     under the manifest's write lock immediately before removal.
+//   - the rip must be complete or error (isLocked), else 409;
+//   - the daemon must not be processing a disc — a manifest can read error
+//     while its pipeline is still writing — else 409. handleDelete holds the
+//     daemon's disc mutex (Options.DiscMu) for the whole deletion, so no
+//     disc can start meanwhile;
+//   - every check above is re-run under the manifest's write lock
+//     immediately before removal;
 //   - the manifest is removed last, so a partial failure leaves the rip
 //     listed and the delete can be retried.
+
+const msgDiscBusy = "A disc is being processed; wait for it to finish before deleting a rip."
 
 var (
 	errRipActive   = errors.New("rip is still in progress")
@@ -1109,10 +1114,6 @@ func (s *Server) lookupDeletable(r *http.Request, fail func(status int, msg stri
 		fail(http.StatusConflict, fmt.Sprintf("This rip is still %s; only complete or errored rips can be deleted.", entry.Manifest.Status))
 		return manifestEntry{}, ripTarget{}, false
 	}
-	if s.busy() {
-		fail(http.StatusConflict, "A disc is being processed; wait for it to finish before deleting a rip.")
-		return manifestEntry{}, ripTarget{}, false
-	}
 	target, err := s.ripTarget(entry)
 	if err != nil {
 		s.log.Warn("refusing to delete rip", "id", id, "err", err)
@@ -1126,9 +1127,15 @@ func (s *Server) lookupDeletable(r *http.Request, fail func(status int, msg stri
 // warning page showing the directory and how many files / bytes deleting it
 // removes. Failures render as a full error page.
 func (s *Server) handleDeleteConfirm(w http.ResponseWriter, r *http.Request) {
-	entry, target, ok := s.lookupDeletable(r, func(status int, msg string) {
+	fail := func(status int, msg string) {
 		s.renderError(w, r, status, http.StatusText(status), msg)
-	})
+	}
+	if !s.disc.TryLock() {
+		fail(http.StatusConflict, msgDiscBusy)
+		return
+	}
+	s.disc.Unlock()
+	entry, target, ok := s.lookupDeletable(r, fail)
 	if !ok {
 		return
 	}
@@ -1149,6 +1156,14 @@ func (s *Server) handleDeleteConfirm(w http.ResponseWriter, r *http.Request) {
 // /history. Errors are plain text (like the other write handlers), which
 // the page shows inline.
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
+	// Hold the daemon's disc mutex for the whole deletion, so no disc can
+	// start processing until it is done.
+	if !s.disc.TryLock() {
+		http.Error(w, msgDiscBusy, http.StatusConflict)
+		return
+	}
+	defer s.disc.Unlock()
+
 	entry, target, ok := s.lookupDeletable(r, func(status int, msg string) {
 		http.Error(w, msg, status)
 	})
@@ -1161,7 +1176,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case mm.ID != entry.Manifest.ID:
 			return errRipReplaced
-		case !isLocked(mm), s.busy():
+		case !isLocked(mm):
 			return errRipActive
 		}
 		again, err := s.ripTarget(entry)

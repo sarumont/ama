@@ -1082,7 +1082,10 @@ func TestHandleDeleteRip(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			movies, music, id := tt.setup(t)
 			srv := newHandlerTestServer(t, movies, music)
-			srv.busy = func() bool { return tt.busy }
+			if tt.busy {
+				srv.disc.Lock() // the daemon is processing a disc
+				t.Cleanup(srv.disc.Unlock)
+			}
 			resolve := func(rel string) string {
 				root, p := movies, strings.TrimPrefix(rel, "m:")
 				if strings.HasPrefix(rel, "c:") {
@@ -1117,6 +1120,12 @@ func TestHandleDeleteRip(t *testing.T) {
 			srv.ServeHTTP(rec, req)
 			if rec.Code != tt.wantCode {
 				t.Fatalf("DELETE status = %d, want %d; body: %s", rec.Code, tt.wantCode, rec.Body.String())
+			}
+			if !tt.busy {
+				if !srv.disc.TryLock() {
+					t.Fatal("DELETE left the disc mutex held")
+				}
+				srv.disc.Unlock()
 			}
 			if tt.wantCode == http.StatusOK {
 				if loc := rec.Header().Get("HX-Redirect"); loc != "/history" {

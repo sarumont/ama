@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sarumont/ama/config"
@@ -52,16 +53,17 @@ type Options struct {
 	Config *config.Config
 	// Logger receives request logs. Defaults to slog.Default().
 	Logger *slog.Logger
-	// Busy reports whether the daemon is processing a disc; deleting a rip
-	// is refused while it does. nil means never busy.
-	Busy func() bool
+	// DiscMu is held by the daemon while it processes a disc. Deleting a rip
+	// TryLocks it for the whole deletion and is refused (409) if it is held.
+	// nil gives the server a private mutex (never busy).
+	DiscMu *sync.Mutex
 }
 
 // Server is the AMA web server.
 type Server struct {
 	cfg   *config.Config
 	log   *slog.Logger
-	busy  func() bool
+	disc  *sync.Mutex
 	pages map[string]*template.Template
 	mux   *http.ServeMux
 	http  *http.Server
@@ -85,14 +87,14 @@ func New(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("web: parsing templates: %w", err)
 	}
 
-	busy := opts.Busy
-	if busy == nil {
-		busy = func() bool { return false }
+	disc := opts.DiscMu
+	if disc == nil {
+		disc = new(sync.Mutex)
 	}
 	s := &Server{
 		cfg:   opts.Config,
 		log:   logger,
-		busy:  busy,
+		disc:  disc,
 		pages: pages,
 		ready: make(chan struct{}),
 	}
