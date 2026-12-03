@@ -175,8 +175,10 @@ a.button.danger {
   border: none;
   padding: 0.5rem 1rem;
   border-radius: 0.25rem;
+  font: inherit;
   font-weight: 600;
   cursor: pointer;
+  margin-right: 0.5rem;
 }
 
 .progress-note {
