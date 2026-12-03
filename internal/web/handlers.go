@@ -989,13 +989,13 @@ func (s *Server) handleHistoryDetail(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "history_detail.html", data)
 }
 
-// --- Delete rip ("/history/:id/delete") ------------------------------------
+// --- Delete rip ("DELETE /history/:id") -------------------------------------
 //
 // The fourth user action (see docs/CLAUDE.md): permanently remove a finished
 // rip's directory — manifest, rip log, media, extras, processed MKVs — so a
 // re-rip of the same disc is no longer refused by the daemon's relocate
-// (#77). GET renders a confirmation page listing what will go; only the POST
-// from that page deletes.
+// (#77). GET /history/:id/delete_confirmation renders a confirmation page
+// listing what will go; only the DELETE sent from that page deletes.
 //
 // Safety rules, enforced by ripTarget, lookupDeletable and handleDelete:
 //   - the directory is never taken from the request: it is the directory
@@ -1077,7 +1077,7 @@ func isWithin(base, p string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// deleteViewData is delete_confirm.html's view model.
+// deleteViewData is delete_confirmation.html's view model.
 type deleteViewData struct {
 	CurrentPath string
 	ID          string
@@ -1087,48 +1087,50 @@ type deleteViewData struct {
 	Size        string
 }
 
-// lookupDeletable loads id's manifest and vets its rip directory, writing
-// the error response itself and returning ok=false on any failure.
-func (s *Server) lookupDeletable(w http.ResponseWriter, r *http.Request) (manifestEntry, ripTarget, bool) {
+// lookupDeletable loads id's manifest and vets its rip directory. On any
+// failure it calls fail with the response status and message and returns
+// ok=false.
+func (s *Server) lookupDeletable(r *http.Request, fail func(status int, msg string)) (manifestEntry, ripTarget, bool) {
 	id := r.PathValue("id")
 	entries, err := s.loadManifests()
 	if err != nil {
 		s.log.Error("loading manifests", "err", err)
-		s.renderError(w, r, http.StatusInternalServerError, "Error", "Could not read manifests.")
+		fail(http.StatusInternalServerError, "Could not read manifests.")
 		return manifestEntry{}, ripTarget{}, false
 	}
 	entry, found := findManifest(entries, id)
 	if !found {
-		s.renderError(w, r, http.StatusNotFound, "Not Found", fmt.Sprintf("No manifest with id %q.", id))
+		fail(http.StatusNotFound, fmt.Sprintf("No manifest with id %q.", id))
 		return manifestEntry{}, ripTarget{}, false
 	}
 	if !isLocked(entry.Manifest) {
-		s.renderError(w, r, http.StatusConflict, "Cannot delete",
-			fmt.Sprintf("This rip is still %s; only complete or errored rips can be deleted.", entry.Manifest.Status))
+		fail(http.StatusConflict, fmt.Sprintf("This rip is still %s; only complete or errored rips can be deleted.", entry.Manifest.Status))
 		return manifestEntry{}, ripTarget{}, false
 	}
 	if s.busy() {
-		s.renderError(w, r, http.StatusConflict, "Cannot delete",
-			"A disc is being processed; wait for it to finish before deleting a rip.")
+		fail(http.StatusConflict, "A disc is being processed; wait for it to finish before deleting a rip.")
 		return manifestEntry{}, ripTarget{}, false
 	}
 	target, err := s.ripTarget(entry)
 	if err != nil {
 		s.log.Warn("refusing to delete rip", "id", id, "err", err)
-		s.renderError(w, r, http.StatusForbidden, "Cannot delete", "Refusing to delete: "+err.Error())
+		fail(http.StatusForbidden, "Refusing to delete: "+err.Error())
 		return manifestEntry{}, ripTarget{}, false
 	}
 	return entry, target, true
 }
 
-// handleDeleteConfirm renders "GET /history/:id/delete": the warning page
-// showing the directory and how many files / bytes deleting it removes.
+// handleDeleteConfirm renders "GET /history/:id/delete_confirmation": the
+// warning page showing the directory and how many files / bytes deleting it
+// removes. Failures render as a full error page.
 func (s *Server) handleDeleteConfirm(w http.ResponseWriter, r *http.Request) {
-	entry, target, ok := s.lookupDeletable(w, r)
+	entry, target, ok := s.lookupDeletable(r, func(status int, msg string) {
+		s.renderError(w, r, status, http.StatusText(status), msg)
+	})
 	if !ok {
 		return
 	}
-	s.render(w, http.StatusOK, "delete_confirm.html", deleteViewData{
+	s.render(w, http.StatusOK, "delete_confirmation.html", deleteViewData{
 		CurrentPath: r.URL.Path,
 		ID:          entry.Manifest.ID,
 		Title:       historyTitle(entry.Manifest),
@@ -1138,11 +1140,16 @@ func (s *Server) handleDeleteConfirm(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleDelete handles "POST /history/:id/delete": removes the rip
-// directory, prunes parent directories it leaves empty (a CD's artist
-// directory) up to but excluding the output root, and redirects to /history.
+// handleDelete handles "DELETE /history/:id" — sent by
+// delete_confirmation.html's hx-delete button: removes the rip directory,
+// prunes parent directories it leaves empty (a CD's artist directory) up to
+// but excluding the output root, and answers 200 with HX-Redirect to
+// /history. Errors are plain text (like the other write handlers), which
+// the page shows inline.
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
-	entry, target, ok := s.lookupDeletable(w, r)
+	entry, target, ok := s.lookupDeletable(r, func(status int, msg string) {
+		http.Error(w, msg, status)
+	})
 	if !ok {
 		return
 	}
@@ -1160,11 +1167,11 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, errRipDeleted):
 	case errors.Is(err, errRipActive), errors.Is(err, errRipReplaced):
-		s.renderError(w, r, http.StatusConflict, "Cannot delete", "This rip changed meanwhile ("+err.Error()+"); it was not deleted.")
+		http.Error(w, "This rip changed meanwhile ("+err.Error()+"); it was not deleted.", http.StatusConflict)
 		return
 	default:
 		s.log.Error("deleting rip", "dir", target.Dir, "err", err)
-		s.renderError(w, r, http.StatusInternalServerError, "Error", "Could not delete the rip directory: "+err.Error())
+		http.Error(w, "Could not delete the rip directory: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	s.log.Info("deleted rip", "id", entry.Manifest.ID, "dir", target.Dir)
@@ -1175,7 +1182,8 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	http.Redirect(w, r, "/history", http.StatusSeeOther)
+	w.Header().Set("HX-Redirect", "/history")
+	w.WriteHeader(http.StatusOK)
 }
 
 // removeRipDir deletes everything in t.Dir except the manifest, then the

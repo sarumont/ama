@@ -879,7 +879,7 @@ func TestHandleConfirmSubmitWhileIdentifyingStartsRip(t *testing.T) {
 	}
 }
 
-// --- GET/POST /history/:id/delete (#77) --------------------------------------
+// --- GET /history/:id/delete_confirmation, DELETE /history/:id (#77) ---------
 
 func TestHandleDeleteRip(t *testing.T) {
 	const (
@@ -933,7 +933,7 @@ func TestHandleDeleteRip(t *testing.T) {
 				r := fixture(t)
 				return r.movies, r.music, ironMan
 			},
-			wantCode: http.StatusSeeOther,
+			wantCode: http.StatusOK,
 			wantGone: []string{"m:Iron Man 3 (2013)"},
 			wantKept: []string{"m:", "m:Bad Disc (2020)", "c:Jamestown Revival"},
 			wantLink: true,
@@ -944,7 +944,7 @@ func TestHandleDeleteRip(t *testing.T) {
 				r := fixture(t)
 				return r.movies, r.music, badDisc
 			},
-			wantCode: http.StatusSeeOther,
+			wantCode: http.StatusOK,
 			wantGone: []string{"m:Bad Disc (2020)"},
 			wantKept: []string{"m:", "m:Iron Man 3 (2013)"},
 			wantLink: true,
@@ -955,7 +955,7 @@ func TestHandleDeleteRip(t *testing.T) {
 				r := fixture(t)
 				return r.movies, r.music, jamestown
 			},
-			wantCode: http.StatusSeeOther,
+			wantCode: http.StatusOK,
 			wantGone: []string{"c:Jamestown Revival/The Education of a Wandering Man", "c:Jamestown Revival"},
 			wantKept: []string{"c:", "c:Pending Artist/Pending CD (2026)", "m:Iron Man 3 (2013)"},
 			wantLink: true,
@@ -967,7 +967,7 @@ func TestHandleDeleteRip(t *testing.T) {
 				writeFile(t, filepath.Join(r.music, "Jamestown Revival", "Other Album", "01.flac"), "x")
 				return r.movies, r.music, jamestown
 			},
-			wantCode: http.StatusSeeOther,
+			wantCode: http.StatusOK,
 			wantGone: []string{"c:Jamestown Revival/The Education of a Wandering Man"},
 			wantKept: []string{"c:Jamestown Revival/Other Album/01.flac"},
 			wantLink: true,
@@ -1072,19 +1072,15 @@ func TestHandleDeleteRip(t *testing.T) {
 			}
 
 			detail := get(t, srv, "/history/"+id).Body.String()
-			if got := strings.Contains(detail, `href="/history/`+id+`/delete"`); got != tt.wantLink {
+			if got := strings.Contains(detail, `href="/history/`+id+`/delete_confirmation"`); got != tt.wantLink {
 				t.Errorf("detail page delete link = %v, want %v", got, tt.wantLink)
 			}
 
-			getCode := tt.wantCode
-			if getCode == http.StatusSeeOther {
-				getCode = http.StatusOK
+			rec := get(t, srv, "/history/"+id+"/delete_confirmation")
+			if rec.Code != tt.wantCode {
+				t.Fatalf("GET status = %d, want %d; body: %s", rec.Code, tt.wantCode, rec.Body.String())
 			}
-			rec := get(t, srv, "/history/"+id+"/delete")
-			if rec.Code != getCode {
-				t.Fatalf("GET status = %d, want %d; body: %s", rec.Code, getCode, rec.Body.String())
-			}
-			if getCode == http.StatusOK {
+			if tt.wantCode == http.StatusOK {
 				body := rec.Body.String()
 				mustContain(t, body, "permanently deletes ALL files")
 				dir, err := filepath.EvalSymlinks(resolve(tt.wantGone[0]))
@@ -1093,17 +1089,21 @@ func TestHandleDeleteRip(t *testing.T) {
 				}
 				mustContain(t, body, "<code>"+dir+"</code>")
 				mustContain(t, body, "4 (") // manifest, log, media, extra
-				mustContain(t, body, `action="/history/`+id+`/delete"`)
+				mustContain(t, body, `hx-delete="/history/`+id+`"`)
 			}
 
-			rec = post(t, srv, "/history/"+id+"/delete", nil)
+			req := httptest.NewRequest(http.MethodDelete, "/history/"+id, nil)
+			rec = httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
 			if rec.Code != tt.wantCode {
-				t.Fatalf("POST status = %d, want %d; body: %s", rec.Code, tt.wantCode, rec.Body.String())
+				t.Fatalf("DELETE status = %d, want %d; body: %s", rec.Code, tt.wantCode, rec.Body.String())
 			}
-			if tt.wantCode == http.StatusSeeOther {
-				if loc := rec.Header().Get("Location"); loc != "/history" {
-					t.Errorf("Location = %q, want /history", loc)
+			if tt.wantCode == http.StatusOK {
+				if loc := rec.Header().Get("HX-Redirect"); loc != "/history" {
+					t.Errorf("HX-Redirect = %q, want /history", loc)
 				}
+			} else if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+				t.Errorf("error Content-Type = %q, want text/plain for the inline error", ct)
 			}
 			for _, rel := range tt.wantGone {
 				if _, err := os.Lstat(resolve(rel)); !os.IsNotExist(err) {
@@ -1142,7 +1142,7 @@ func TestHandleDeleteRipRejectsCrossOrigin(t *testing.T) {
 	movies := copyFixtureDir(t, testdataMovies+"/Iron Man 3 (2013)")
 	srv := newHandlerTestServer(t, movies, "")
 
-	req := httptest.NewRequest(http.MethodPost, "/history/11111111-1111-1111-1111-111111111111/delete", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/history/11111111-1111-1111-1111-111111111111", nil)
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)

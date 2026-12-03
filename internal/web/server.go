@@ -157,10 +157,10 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /confirm/{id}", s.handleConfirmSubmit)
 	mux.HandleFunc("POST /api/tracks/{id}/{index}/role", s.handleTrackRole)
 	mux.HandleFunc("POST /api/subtitles/{id}/{stream_index}/forced", s.handleSubtitleForced)
-	mux.HandleFunc("GET /history/{id}/delete", s.handleDeleteConfirm)
+	mux.HandleFunc("GET /history/{id}/delete_confirmation", s.handleDeleteConfirm)
 	// Irreversible, so unlike the field edits above it also rejects
-	// cross-origin (CSRF) submissions.
-	mux.Handle("POST /history/{id}/delete", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleDelete)))
+	// cross-origin (CSRF) requests.
+	mux.Handle("DELETE /history/{id}", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleDelete)))
 
 	// Vendored assets, served locally so the box can be offline.
 	mux.Handle("GET /static/", staticHandler())

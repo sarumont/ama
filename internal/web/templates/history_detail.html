@@ -32,7 +32,7 @@
 </dl>
 
 {{if or (eq .Status "complete") (eq .Status "error")}}
-<p><a class="button danger" href="/history/{{.ID}}/delete">Delete rip&hellip;</a></p>
+<p><a class="button danger" href="/history/{{.ID}}/delete_confirmation">Delete rip&hellip;</a></p>
 {{end}}
 
 {{if or .Warnings .Errors}}
