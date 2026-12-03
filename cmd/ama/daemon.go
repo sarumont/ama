@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sarumont/ama/config"
@@ -47,6 +48,10 @@ type daemon struct {
 	log *slog.Logger
 	// ripLog tees log into the active rip's log file; see startRipLog.
 	ripLog *ripLog
+	// busy is set while handleDisc is processing a disc. The web UI refuses
+	// to delete rips meanwhile: a manifest can read status error while its
+	// pipeline is still writing files (recordError does not stop the rip).
+	busy atomic.Bool
 
 	web      *web.Server
 	detector *disc.Detector
@@ -72,7 +77,14 @@ type daemon struct {
 func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	// The web server keeps the plain logger: it logs every request, and the
 	// queue page's HTMX status polling would otherwise flood a rip's log.
-	webServer, err := web.New(web.Options{Config: cfg, Logger: log})
+	// d is assigned below; the closure only runs on an HTTP request, after
+	// newDaemon has returned.
+	var d *daemon
+	webServer, err := web.New(web.Options{
+		Config: cfg,
+		Logger: log,
+		Busy:   func() bool { return d != nil && d.busy.Load() },
+	})
 	if err != nil {
 		return nil, fmt.Errorf("web: %w", err)
 	}
@@ -96,7 +108,7 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 			"device", cfg.Disc.Device)
 	}
 
-	d := &daemon{
+	d = &daemon{
 		cfg:              cfg,
 		log:              log,
 		ripLog:           rl,
@@ -236,6 +248,8 @@ func (d *daemon) handleEvent(ctx context.Context, ev disc.Event) {
 // down is recorded on the manifest and logged, never returned or panicked:
 // a failed disc must not kill the daemon (issue #13's AC).
 func (d *daemon) handleDisc(ctx context.Context, device string) {
+	d.busy.Store(true)
+	defer d.busy.Store(false)
 	mounted, err := disc.Detect(device, nil)
 	if err != nil {
 		d.log.Error("examining disc", "device", device, "err", err)

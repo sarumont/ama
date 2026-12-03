@@ -52,12 +52,16 @@ type Options struct {
 	Config *config.Config
 	// Logger receives request logs. Defaults to slog.Default().
 	Logger *slog.Logger
+	// Busy reports whether the daemon is processing a disc; deleting a rip
+	// is refused while it does. nil means never busy.
+	Busy func() bool
 }
 
 // Server is the AMA web server.
 type Server struct {
 	cfg   *config.Config
 	log   *slog.Logger
+	busy  func() bool
 	pages map[string]*template.Template
 	mux   *http.ServeMux
 	http  *http.Server
@@ -81,9 +85,14 @@ func New(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("web: parsing templates: %w", err)
 	}
 
+	busy := opts.Busy
+	if busy == nil {
+		busy = func() bool { return false }
+	}
 	s := &Server{
 		cfg:   opts.Config,
 		log:   logger,
+		busy:  busy,
 		pages: pages,
 		ready: make(chan struct{}),
 	}
@@ -144,10 +153,14 @@ func (s *Server) routes() *http.ServeMux {
 
 	// User actions (#23) — the only writes docs/CLAUDE.md's "Web UI is
 	// read-mostly" allows: confirm disc ID, override a track's role, set a
-	// forced subtitle track.
+	// forced subtitle track, delete a finished rip (#77).
 	mux.HandleFunc("POST /confirm/{id}", s.handleConfirmSubmit)
 	mux.HandleFunc("POST /api/tracks/{id}/{index}/role", s.handleTrackRole)
 	mux.HandleFunc("POST /api/subtitles/{id}/{stream_index}/forced", s.handleSubtitleForced)
+	mux.HandleFunc("GET /history/{id}/delete", s.handleDeleteConfirm)
+	// Irreversible, so unlike the field edits above it also rejects
+	// cross-origin (CSRF) submissions.
+	mux.Handle("POST /history/{id}/delete", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleDelete)))
 
 	// Vendored assets, served locally so the box can be offline.
 	mux.Handle("GET /static/", staticHandler())

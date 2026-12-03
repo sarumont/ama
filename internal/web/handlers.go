@@ -432,8 +432,9 @@ func isLocked(m *manifest.Manifest) bool {
 
 // --- User actions (#23) ----------------------------------------------------
 //
-// docs/CLAUDE.md's "Web UI is read-mostly" names exactly three user
-// actions, implemented by the three handlers below: confirm a disc's
+// docs/CLAUDE.md's "Web UI is read-mostly" names four user actions; the
+// fourth, deleting a finished rip, is under "Delete rip" below. The other
+// three are implemented by the three handlers below: confirm a disc's
 // identification, override a track's role, and manually set a forced
 // subtitle. All three write through manifest.Update (the atomic
 // read-modify-write in writer.go, one lock per manifest path) and only ever
@@ -986,6 +987,220 @@ func (s *Server) handleHistoryDetail(w http.ResponseWriter, r *http.Request) {
 		s.log.Warn("reading rip log", "path", manifest.LogPath(entry.Path), "err", err)
 	}
 	s.render(w, http.StatusOK, "history_detail.html", data)
+}
+
+// --- Delete rip ("/history/:id/delete") ------------------------------------
+//
+// The fourth user action (see docs/CLAUDE.md): permanently remove a finished
+// rip's directory — manifest, rip log, media, extras, processed MKVs — so a
+// re-rip of the same disc is no longer refused by the daemon's relocate
+// (#77). GET renders a confirmation page listing what will go; only the POST
+// from that page deletes.
+//
+// Safety rules, enforced by ripTarget, lookupDeletable and handleDelete:
+//   - the directory is never taken from the request: it is the directory
+//     holding a manifest loadManifests found under a configured output root,
+//     matched by id;
+//   - after resolving symlinks it must lie strictly inside a configured root
+//     and must not be or contain any configured root;
+//   - it must not hold any other *.manifest.json (parseable or not);
+//   - the rip must be complete or error (isLocked) and the daemon must not
+//     be processing a disc (Options.Busy) — a manifest can read error while
+//     its pipeline is still writing — else 409. Status and id are re-checked
+//     under the manifest's write lock immediately before removal.
+//   - the manifest is removed last, so a partial failure leaves the rip
+//     listed and the delete can be retried.
+
+var (
+	errRipActive   = errors.New("rip is still in progress")
+	errRipReplaced = errors.New("manifest now belongs to a different rip")
+	errRipDeleted  = errors.New("rip deleted") // aborts manifest.Update's write-back
+)
+
+// ripTarget is a rip directory vetted for deletion.
+type ripTarget struct {
+	Dir      string // symlink-resolved rip directory
+	Root     string // symlink-resolved output root Dir lies in
+	Manifest string // the manifest's path inside Dir
+	Files    int
+	Size     int64
+}
+
+// ripTarget vets the directory holding entry's manifest for deletion,
+// returning an error explaining why it is not safe to delete.
+func (s *Server) ripTarget(entry manifestEntry) (ripTarget, error) {
+	realDir, err := filepath.EvalSymlinks(filepath.Dir(entry.Path))
+	if err != nil {
+		return ripTarget{}, fmt.Errorf("resolving %s: %w", filepath.Dir(entry.Path), err)
+	}
+	t := ripTarget{Dir: realDir, Manifest: filepath.Join(realDir, filepath.Base(entry.Path))}
+	for _, r := range []string{s.cfg.Output.Movies, s.cfg.Output.Music} {
+		if r == "" {
+			continue
+		}
+		realRoot, err := filepath.EvalSymlinks(r)
+		if err != nil {
+			continue
+		}
+		if isWithin(realDir, realRoot) {
+			return ripTarget{}, fmt.Errorf("%s is or contains the output root %s", realDir, r)
+		}
+		if isWithin(realRoot, realDir) {
+			t.Root = realRoot
+		}
+	}
+	if t.Root == "" {
+		return ripTarget{}, fmt.Errorf("%s is not inside a configured output root", realDir)
+	}
+	err = filepath.WalkDir(realDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if p != t.Manifest && strings.HasSuffix(d.Name(), ".manifest.json") {
+			return fmt.Errorf("%s also holds another rip's manifest %s", realDir, p)
+		}
+		t.Files++
+		if info, ierr := d.Info(); ierr == nil {
+			t.Size += info.Size()
+		}
+		return nil
+	})
+	if err != nil {
+		return ripTarget{}, err
+	}
+	return t, nil
+}
+
+// isWithin reports whether p is base or lies beneath it, lexically.
+func isWithin(base, p string) bool {
+	rel, err := filepath.Rel(base, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// deleteViewData is delete_confirm.html's view model.
+type deleteViewData struct {
+	CurrentPath string
+	ID          string
+	Title       string
+	Dir         string
+	FileCount   int
+	Size        string
+}
+
+// lookupDeletable loads id's manifest and vets its rip directory, writing
+// the error response itself and returning ok=false on any failure.
+func (s *Server) lookupDeletable(w http.ResponseWriter, r *http.Request) (manifestEntry, ripTarget, bool) {
+	id := r.PathValue("id")
+	entries, err := s.loadManifests()
+	if err != nil {
+		s.log.Error("loading manifests", "err", err)
+		s.renderError(w, r, http.StatusInternalServerError, "Error", "Could not read manifests.")
+		return manifestEntry{}, ripTarget{}, false
+	}
+	entry, found := findManifest(entries, id)
+	if !found {
+		s.renderError(w, r, http.StatusNotFound, "Not Found", fmt.Sprintf("No manifest with id %q.", id))
+		return manifestEntry{}, ripTarget{}, false
+	}
+	if !isLocked(entry.Manifest) {
+		s.renderError(w, r, http.StatusConflict, "Cannot delete",
+			fmt.Sprintf("This rip is still %s; only complete or errored rips can be deleted.", entry.Manifest.Status))
+		return manifestEntry{}, ripTarget{}, false
+	}
+	if s.busy() {
+		s.renderError(w, r, http.StatusConflict, "Cannot delete",
+			"A disc is being processed; wait for it to finish before deleting a rip.")
+		return manifestEntry{}, ripTarget{}, false
+	}
+	target, err := s.ripTarget(entry)
+	if err != nil {
+		s.log.Warn("refusing to delete rip", "id", id, "err", err)
+		s.renderError(w, r, http.StatusForbidden, "Cannot delete", "Refusing to delete: "+err.Error())
+		return manifestEntry{}, ripTarget{}, false
+	}
+	return entry, target, true
+}
+
+// handleDeleteConfirm renders "GET /history/:id/delete": the warning page
+// showing the directory and how many files / bytes deleting it removes.
+func (s *Server) handleDeleteConfirm(w http.ResponseWriter, r *http.Request) {
+	entry, target, ok := s.lookupDeletable(w, r)
+	if !ok {
+		return
+	}
+	s.render(w, http.StatusOK, "delete_confirm.html", deleteViewData{
+		CurrentPath: r.URL.Path,
+		ID:          entry.Manifest.ID,
+		Title:       historyTitle(entry.Manifest),
+		Dir:         target.Dir,
+		FileCount:   target.Files,
+		Size:        humanSize(target.Size),
+	})
+}
+
+// handleDelete handles "POST /history/:id/delete": removes the rip
+// directory, prunes parent directories it leaves empty (a CD's artist
+// directory) up to but excluding the output root, and redirects to /history.
+func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
+	entry, target, ok := s.lookupDeletable(w, r)
+	if !ok {
+		return
+	}
+	// Delete under the manifest's write lock, re-checking it there; the
+	// mutator always errors so Update never writes the manifest back.
+	err := manifest.Update(entry.Path, func(mm *manifest.Manifest) error {
+		switch {
+		case mm.ID != entry.Manifest.ID:
+			return errRipReplaced
+		case !isLocked(mm):
+			return errRipActive
+		}
+		return removeRipDir(target)
+	})
+	switch {
+	case errors.Is(err, errRipDeleted):
+	case errors.Is(err, errRipActive), errors.Is(err, errRipReplaced):
+		s.renderError(w, r, http.StatusConflict, "Cannot delete", "This rip changed meanwhile ("+err.Error()+"); it was not deleted.")
+		return
+	default:
+		s.log.Error("deleting rip", "dir", target.Dir, "err", err)
+		s.renderError(w, r, http.StatusInternalServerError, "Error", "Could not delete the rip directory: "+err.Error())
+		return
+	}
+	s.log.Info("deleted rip", "id", entry.Manifest.ID, "dir", target.Dir)
+
+	// os.Remove fails on a non-empty directory, which ends the walk.
+	for p := filepath.Dir(target.Dir); p != target.Root && isWithin(target.Root, p); p = filepath.Dir(p) {
+		if os.Remove(p) != nil {
+			break
+		}
+	}
+	http.Redirect(w, r, "/history", http.StatusSeeOther)
+}
+
+// removeRipDir deletes everything in t.Dir except the manifest, then the
+// manifest, then t.Dir itself, returning errRipDeleted on success. Keeping
+// the manifest until last means a partial failure (a busy or unwritable
+// file) leaves the rip listed, so the delete can be retried from the UI.
+func removeRipDir(t ripTarget) error {
+	children, err := os.ReadDir(t.Dir)
+	if err != nil {
+		return err
+	}
+	for _, c := range children {
+		if p := filepath.Join(t.Dir, c.Name()); p != t.Manifest {
+			if err := os.RemoveAll(p); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Remove(t.Manifest); err != nil {
+		return err
+	}
+	if err := os.Remove(t.Dir); err != nil {
+		return err
+	}
+	return errRipDeleted
 }
 
 // historyTime is the timestamp history.html sorts by. RippedAt is usually

@@ -108,7 +108,9 @@ Always write atomically (write to temp file, rename).
   the original; never replace the source file
 - **Manifest is append-only** — update fields, never delete them
 - **Web UI is read-mostly** — the only user actions are: confirm disc ID,
-  override title classification, manually set forced subtitle track
+  override title classification, manually set forced subtitle track, and
+  delete a finished (complete/error) rip's directory after an explicit
+  confirmation (unblocks re-ripping that disc, #77)
 - **No background queue** — one disc at a time; the drive is the queue
 
 ## Testing
