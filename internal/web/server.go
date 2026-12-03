@@ -1,5 +1,5 @@
 // Package web serves AMA's HTTP interface: the queue, confirm, and history
-// views plus the status endpoint HTMX polls for progress updates.
+// views plus the /api/queue fragment HTMX polls for queue/progress updates.
 //
 // This package owns the HTTP plumbing only — listener, route table, template
 // rendering, static assets, request logging, and graceful shutdown. Templates
@@ -139,8 +139,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /history", s.handleHistory)
 	mux.HandleFunc("GET /history/{id}", s.handleHistoryDetail)
 
-	// HTMX polls this for progress updates.
-	mux.HandleFunc("GET /api/status/{id}", s.handleStatus)
+	// HTMX polls this for queue/progress updates.
+	mux.HandleFunc("GET /api/queue", s.handleQueuePanel)
 
 	// User actions (#23) — the only writes docs/CLAUDE.md's "Web UI is
 	// read-mostly" allows: confirm disc ID, override a track's role, set a
@@ -252,7 +252,7 @@ func (s *Server) render(w http.ResponseWriter, status int, page string, data any
 // internal error — so a handler failure or a bad :id in the URL produces a
 // normal styled page instead of a bare http.Error string or a panic.
 // handleQueue, handleConfirm and handleHistory (handlers.go) are its callers;
-// handleStatus does not use it, since /api/status/:id returns a bare HTML
+// handleQueuePanel does not use it, since /api/queue returns a bare HTML
 // fragment for hx-swap rather than a full page.
 func (s *Server) renderError(w http.ResponseWriter, r *http.Request, status int, title, message string) {
 	data := struct {
