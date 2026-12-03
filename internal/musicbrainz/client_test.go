@@ -47,8 +47,18 @@ func TestByDiscIDReturnsReleases(t *testing.T) {
 			MBReleaseID:      "22222222-2222-2222-2222-222222222222",
 			MBReleaseGroupID: "33333333-3333-3333-3333-333333333333",
 			Artist:           "Jamestown Revival",
-			Album:            "The Education of a Wandering Man",
+			Album:            "The Education of a Wandering Man (Early CD pressing) (Disc 2 of 2)",
 			Year:             2014,
+			Date:             "2014-06-10",
+			Country:          "US",
+			Status:           "Official",
+			Barcode:          "888750534922",
+			Packaging:        "Digipak",
+			Format:           "CD",
+			MediaPosition:    2,
+			TrackCount:       2,
+			Label:            "Republic Records",
+			CatalogNumber:    "88875053492",
 			Tracks: []Track{
 				{Number: 1, Title: "Where I Need to Be", DurationSeconds: 207},
 				{Number: 2, Title: "California (Cast Iron Soul)", DurationSeconds: 231},
@@ -58,8 +68,18 @@ func TestByDiscIDReturnsReleases(t *testing.T) {
 			MBReleaseID:      "44444444-4444-4444-4444-444444444444",
 			MBReleaseGroupID: "33333333-3333-3333-3333-333333333333",
 			Artist:           "Jamestown Revival & Friends",
-			Album:            "The Education of a Wandering Man (Deluxe)",
+			Album:            "The Education of a Wandering Man (Deluxe) (Deluxe edition)",
 			Year:             2015,
+			Date:             "2015",
+			Country:          "US",
+			Status:           "Official",
+			Barcode:          "888750535220",
+			Packaging:        "Jewel Case",
+			Format:           "CD",
+			MediaPosition:    1,
+			TrackCount:       1,
+			Label:            "Republic Records",
+			CatalogNumber:    "88875053522",
 			Tracks: []Track{
 				{Number: 1, Title: "Where I Need to Be", DurationSeconds: 207},
 			},
@@ -77,11 +97,49 @@ func TestByDiscIDReturnsReleases(t *testing.T) {
 	if path := "/discid/T3STmatchD1scIDXXXXXXXXXXXX-"; got.URL.Path != path {
 		t.Errorf("path = %q, want %q", got.URL.Path, path)
 	}
-	if inc := got.URL.Query().Get("inc"); inc != "recordings+artist-credits+release-groups" {
-		t.Errorf("inc param = %q, want %q", inc, "recordings+artist-credits+release-groups")
+	if inc := got.URL.Query().Get("inc"); inc != "recordings+artist-credits+release-groups+labels" {
+		t.Errorf("inc param = %q, want %q", inc, "recordings+artist-credits+release-groups+labels")
 	}
 	if ua := got.Header.Get("User-Agent"); ua == "" {
 		t.Error("User-Agent header was not sent")
+	}
+}
+
+func TestToReleaseKeepsLabelInfoTogether(t *testing.T) {
+	tests := []struct {
+		name          string
+		labelInfo     []labelInfoJSON
+		wantLabel     string
+		wantCatalogNo string
+	}{
+		{
+			name: "prefers complete pair",
+			labelInfo: []labelInfoJSON{
+				{Label: labelJSON{Name: "Sparse Label"}},
+				{CatalogNumber: "SPARSE-CAT"},
+				{Label: labelJSON{Name: "Complete Label"}, CatalogNumber: "COMPLETE-CAT"},
+			},
+			wantLabel:     "Complete Label",
+			wantCatalogNo: "COMPLETE-CAT",
+		},
+		{
+			name: "fallback does not combine entries",
+			labelInfo: []labelInfoJSON{
+				{Label: labelJSON{Name: "Label A"}},
+				{CatalogNumber: "CAT-B"},
+			},
+			wantLabel: "Label A",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := (releaseJSON{LabelInfo: tt.labelInfo}).toRelease("")
+			if got.Label != tt.wantLabel || got.CatalogNumber != tt.wantCatalogNo {
+				t.Errorf("label/catalog = %q/%q, want %q/%q",
+					got.Label, got.CatalogNumber, tt.wantLabel, tt.wantCatalogNo)
+			}
+		})
 	}
 }
 
@@ -216,7 +274,11 @@ func TestByDiscIDRequiresDiscID(t *testing.T) {
 
 func equalRelease(a, b Release) bool {
 	if a.MBReleaseID != b.MBReleaseID || a.MBReleaseGroupID != b.MBReleaseGroupID ||
-		a.Artist != b.Artist || a.Album != b.Album || a.Year != b.Year {
+		a.Artist != b.Artist || a.Album != b.Album || a.Year != b.Year ||
+		a.Date != b.Date || a.Country != b.Country || a.Status != b.Status ||
+		a.Barcode != b.Barcode || a.Packaging != b.Packaging || a.Format != b.Format ||
+		a.MediaPosition != b.MediaPosition || a.TrackCount != b.TrackCount ||
+		a.Label != b.Label || a.CatalogNumber != b.CatalogNumber {
 		return false
 	}
 	if len(a.Tracks) != len(b.Tracks) {

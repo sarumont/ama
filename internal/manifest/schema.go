@@ -278,6 +278,16 @@ type Candidate struct {
 	MBReleaseGroupID string `json:"mb_release_group_id,omitempty"`
 	Artist           string `json:"artist,omitempty"`
 	Album            string `json:"album,omitempty"`
+	Date             string `json:"date,omitempty"`
+	Country          string `json:"country,omitempty"`
+	Status           string `json:"status,omitempty"`
+	Barcode          string `json:"barcode,omitempty"`
+	Packaging        string `json:"packaging,omitempty"`
+	Format           string `json:"format,omitempty"`
+	MediaPosition    int    `json:"media_position,omitempty"`
+	TrackCount       int    `json:"track_count,omitempty"`
+	Label            string `json:"label,omitempty"`
+	CatalogNumber    string `json:"catalog_number,omitempty"`
 
 	// Shared.
 	Year  int     `json:"year,omitempty"`

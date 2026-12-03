@@ -42,6 +42,7 @@
     <dt>Label</dt><dd>{{.DiscLabel}}</dd>
     <dt>Device</dt><dd>{{.Manifest.Disc.Device}}</dd>
     <dt>Type</dt><dd>{{.Manifest.Disc.Type}}</dd>
+    {{if and (eq .Manifest.Disc.Type "cd") .Manifest.Disc.MBDiscID}}<dt>MusicBrainz disc ID</dt><dd><code>{{.Manifest.Disc.MBDiscID}}</code></dd>{{end}}
     <dt>Status</dt><dd>{{template "status-badge" .Manifest.Status}}</dd>
   </dl>
   {{template "warnings" .Manifest}}
@@ -49,20 +50,21 @@
 
 <section class="candidates">
   <h2>Candidates</h2>
-  {{if .Manifest.Identification.Candidates}}
+  {{if .Candidates}}
   <ol class="candidate-list">
-    {{range $i, $c := .Manifest.Identification.Candidates}}
+    {{range $i, $c := .Candidates}}
     <li class="candidate{{if eq $i 0}} candidate-top{{end}}">
       {{if eq $.Manifest.Disc.Type "bluray"}}
-        <strong>{{$c.Title}}</strong> ({{$c.Year}}) — score {{printf "%.2f" $c.Score}} — TMDB {{$c.TMDBID}}
+        <strong>{{$c.Candidate.Title}}</strong> ({{$c.Candidate.Year}}) — score {{printf "%.2f" $c.Candidate.Score}} — TMDB {{$c.Candidate.TMDBID}}
       {{else}}
-        <strong>{{$c.Artist}} — {{$c.Album}}</strong> ({{$c.Year}}) — release {{$c.MBReleaseID}}
+        <strong>{{$c.Candidate.Artist}} — {{$c.Candidate.Album}}</strong>{{if $c.Candidate.Year}} ({{$c.Candidate.Year}}){{end}} — release {{$c.Candidate.MBReleaseID}}
+        {{if $c.Details}}<br><small>{{$c.Details}}</small>{{end}}
       {{end}}
       <form hx-post="/confirm/{{$.Manifest.ID}}" hx-target="body">
         {{if eq $.Manifest.Disc.Type "bluray"}}
-          <input type="hidden" name="tmdb_id" value="{{$c.TMDBID}}">
+          <input type="hidden" name="tmdb_id" value="{{$c.Candidate.TMDBID}}">
         {{else}}
-          <input type="hidden" name="mb_release_id" value="{{$c.MBReleaseID}}">
+          <input type="hidden" name="mb_release_id" value="{{$c.Candidate.MBReleaseID}}">
         {{end}}
         <button type="submit">Select</button>
       </form>

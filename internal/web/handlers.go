@@ -253,6 +253,7 @@ type confirmViewData struct {
 	CurrentPath string
 	Manifest    *manifest.Manifest
 	DiscLabel   string
+	Candidates  []candidateView
 	Confidence  string // formatted percentage, "" if Identification.Confidence is unset
 	ConfirmedAt string // formatted timestamp, "" if unset
 	// Locked is true once the manifest is in a terminal state (complete or
@@ -260,6 +261,41 @@ type confirmViewData struct {
 	Locked    bool
 	Tracks    []trackRow
 	Subtitles []subtitleRow
+}
+
+type candidateView struct {
+	manifest.Candidate
+	Details string
+}
+
+func candidateViews(candidates []manifest.Candidate) []candidateView {
+	views := make([]candidateView, len(candidates))
+	for i, candidate := range candidates {
+		label := candidate.Label
+		if candidate.CatalogNumber != "" {
+			label = joinNonEmpty(" ", label, "("+candidate.CatalogNumber+")")
+		}
+		tracks := ""
+		if candidate.TrackCount > 0 {
+			unit := "tracks"
+			if candidate.TrackCount == 1 {
+				unit = "track"
+			}
+			tracks = fmt.Sprintf("%d %s", candidate.TrackCount, unit)
+		}
+		barcode := ""
+		if candidate.Barcode != "" {
+			barcode = "Barcode " + candidate.Barcode
+		}
+		views[i] = candidateView{
+			Candidate: candidate,
+			Details: joinNonEmpty(" · ",
+				candidate.Date, candidate.Country, candidate.Format,
+				tracks, candidate.Status, candidate.Packaging, label,
+				barcode),
+		}
+	}
+	return views
 }
 
 // trackRow is confirm.html's per-track view. manifest.Track carries pointer
@@ -376,6 +412,7 @@ func (s *Server) buildConfirmViewData(r *http.Request, entry manifestEntry) conf
 		CurrentPath: r.URL.Path,
 		Manifest:    m,
 		DiscLabel:   discLabel(m),
+		Candidates:  candidateViews(m.Identification.Candidates),
 		Confidence:  formatConfidence(m.Identification.Confidence),
 		ConfirmedAt: formatTime(m.Identification.ConfirmedAt),
 		Locked:      locked,

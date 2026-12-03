@@ -493,6 +493,16 @@ func mbReleasesToManifest(releases []musicbrainz.Release) []manifest.Candidate {
 			Artist:           r.Artist,
 			Album:            r.Album,
 			Year:             r.Year,
+			Date:             r.Date,
+			Country:          r.Country,
+			Status:           r.Status,
+			Barcode:          r.Barcode,
+			Packaging:        r.Packaging,
+			Format:           r.Format,
+			MediaPosition:    r.MediaPosition,
+			TrackCount:       r.TrackCount,
+			Label:            r.Label,
+			CatalogNumber:    r.CatalogNumber,
 		})
 	}
 	return out

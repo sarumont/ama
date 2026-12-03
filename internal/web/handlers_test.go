@@ -234,6 +234,9 @@ func TestHandleConfirmCD(t *testing.T) {
 
 	mustContain(t, body, "Jamestown Revival")
 	mustContain(t, body, "The Education of a Wandering Man")
+	mustContain(t, body, "/dev/sr0")
+	mustNotContain(t, body, "MusicBrainz disc ID")
+	mustNotContain(t, body, "Barcode")
 	// CD candidates render MusicBrainz fields, not TMDB ones.
 	mustContain(t, body, "release b3f0a4a1-4d05-4f2e-9c39-1f0d4a2f8c11")
 	mustContain(t, body, "Utah")
@@ -242,6 +245,21 @@ func TestHandleConfirmCD(t *testing.T) {
 	mustContain(t, body, "California (Cast Iron Soul)")
 	// No subtitles section for a CD.
 	mustNotContain(t, body, "Subtitles</h2>")
+}
+
+func TestHandleConfirmPendingCDShowsDiscAndReleaseDetails(t *testing.T) {
+	srv := newHandlerTestServer(t, "", testdataMusic)
+	rec := get(t, srv, "/confirm/77777777-7777-7777-7777-777777777777")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	mustContain(t, body, "/dev/sr0")
+	mustContain(t, body, "MusicBrainz disc ID")
+	mustContain(t, body, "T3STmatchD1scIDXXXXXXXXXXXX-")
+	mustContain(t, body, "Pending Album (Early pressing) (Disc 2 of 2)")
+	mustContain(t, body, "2020-06-01 · US · CD · 1 track · Official · Jewel Case · Pending Label (CAT-1) · Barcode 123456789")
+	mustNotContain(t, body, " ·  · ")
 }
 
 func TestHandleConfirmPendingSectionsShowPendingNotEmptyTable(t *testing.T) {
@@ -550,8 +568,8 @@ func TestHandleConfirmSubmitCDCandidateSelect(t *testing.T) {
 	if m.Identification.MBReleaseGroupID != "bbbb2222-2222-2222-2222-222222222222" {
 		t.Errorf("MBReleaseGroupID = %q, want bbbb2222-...", m.Identification.MBReleaseGroupID)
 	}
-	if m.Identification.Artist != "Pending Artist" || m.Identification.Album != "Pending Album" {
-		t.Errorf("Artist/Album = %q/%q, want Pending Artist/Pending Album", m.Identification.Artist, m.Identification.Album)
+	if m.Identification.Artist != "Pending Artist" || m.Identification.Album != "Pending Album (Early pressing) (Disc 2 of 2)" {
+		t.Errorf("Artist/Album = %q/%q, want Pending Artist/Pending Album (Early pressing) (Disc 2 of 2)", m.Identification.Artist, m.Identification.Album)
 	}
 	if m.Status != manifest.StatusRipping {
 		t.Errorf("status = %q, want ripping", m.Status)

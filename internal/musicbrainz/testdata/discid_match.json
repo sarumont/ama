@@ -3,13 +3,36 @@
     {
       "id": "22222222-2222-2222-2222-222222222222",
       "title": "The Education of a Wandering Man",
+      "disambiguation": "Early CD pressing",
       "date": "2014-06-10",
+      "country": "US",
+      "status": "Official",
+      "barcode": "888750534922",
+      "packaging": "Digipak",
+      "label-info": [
+        { "label": { "name": "Sparse Label" } },
+        { "catalog-number": "SPARSE-CAT", "label": null },
+        { "catalog-number": "88875053492", "label": { "name": "Republic Records" } }
+      ],
       "release-group": { "id": "33333333-3333-3333-3333-333333333333" },
       "artist-credit": [
         { "name": "Jamestown Revival", "joinphrase": "" }
       ],
       "media": [
         {
+          "position": 1,
+          "format": "CD",
+          "track-count": 1,
+          "discs": [{ "id": "OTHERd1scIDXXXXXXXXXXXXX-" }],
+          "tracks": [
+            { "number": "1", "title": "Incorrect medium", "length": 100000 }
+          ]
+        },
+        {
+          "position": 2,
+          "format": "CD",
+          "track-count": 2,
+          "discs": [{ "id": "T3STmatchD1scIDXXXXXXXXXXXX-" }],
           "tracks": [
             { "number": "1", "title": "Where I Need to Be", "length": 207000 },
             { "number": "2", "title": "California (Cast Iron Soul)", "length": 231000 }
@@ -20,7 +43,15 @@
     {
       "id": "44444444-4444-4444-4444-444444444444",
       "title": "The Education of a Wandering Man (Deluxe)",
+      "disambiguation": "Deluxe edition",
       "date": "2015",
+      "country": "US",
+      "status": "Official",
+      "barcode": "888750535220",
+      "packaging": "Jewel Case",
+      "label-info": [
+        { "catalog-number": "88875053522", "label": { "name": "Republic Records" } }
+      ],
       "release-group": { "id": "33333333-3333-3333-3333-333333333333" },
       "artist-credit": [
         { "name": "Jamestown Revival", "joinphrase": " & " },
@@ -28,6 +59,9 @@
       ],
       "media": [
         {
+          "position": 1,
+          "format": "CD",
+          "track-count": 1,
           "tracks": [
             { "number": "1", "title": "Where I Need to Be", "length": 207000 }
           ]

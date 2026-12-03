@@ -196,10 +196,10 @@ func TestCandidatesToManifest(t *testing.T) {
 
 func TestMBReleasesToManifest(t *testing.T) {
 	releases := []musicbrainz.Release{
-		{MBReleaseID: "aaa", MBReleaseGroupID: "bbb", Artist: "Jamestown Revival", Album: "Utah", Year: 2016},
+		{MBReleaseID: "aaa", MBReleaseGroupID: "bbb", Artist: "Jamestown Revival", Album: "Utah (US pressing) (Disc 2 of 2)", Year: 2016, Date: "2016-05-13", Country: "US", Status: "Official", Barcode: "123456789", Packaging: "Digipak", Format: "CD", MediaPosition: 2, TrackCount: 10, Label: "Label", CatalogNumber: "CAT1"},
 	}
 	want := []manifest.Candidate{
-		{MBReleaseID: "aaa", MBReleaseGroupID: "bbb", Artist: "Jamestown Revival", Album: "Utah", Year: 2016},
+		{MBReleaseID: "aaa", MBReleaseGroupID: "bbb", Artist: "Jamestown Revival", Album: "Utah (US pressing) (Disc 2 of 2)", Year: 2016, Date: "2016-05-13", Country: "US", Status: "Official", Barcode: "123456789", Packaging: "Digipak", Format: "CD", MediaPosition: 2, TrackCount: 10, Label: "Label", CatalogNumber: "CAT1"},
 	}
 	if got := mbReleasesToManifest(releases); !reflect.DeepEqual(got, want) {
 		t.Errorf("mbReleasesToManifest() = %+v, want %+v", got, want)
