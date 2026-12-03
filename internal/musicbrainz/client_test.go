@@ -105,6 +105,44 @@ func TestByDiscIDReturnsReleases(t *testing.T) {
 	}
 }
 
+func TestToReleaseKeepsLabelInfoTogether(t *testing.T) {
+	tests := []struct {
+		name          string
+		labelInfo     []labelInfoJSON
+		wantLabel     string
+		wantCatalogNo string
+	}{
+		{
+			name: "prefers complete pair",
+			labelInfo: []labelInfoJSON{
+				{Label: labelJSON{Name: "Sparse Label"}},
+				{CatalogNumber: "SPARSE-CAT"},
+				{Label: labelJSON{Name: "Complete Label"}, CatalogNumber: "COMPLETE-CAT"},
+			},
+			wantLabel:     "Complete Label",
+			wantCatalogNo: "COMPLETE-CAT",
+		},
+		{
+			name: "fallback does not combine entries",
+			labelInfo: []labelInfoJSON{
+				{Label: labelJSON{Name: "Label A"}},
+				{CatalogNumber: "CAT-B"},
+			},
+			wantLabel: "Label A",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := (releaseJSON{LabelInfo: tt.labelInfo}).toRelease("")
+			if got.Label != tt.wantLabel || got.CatalogNumber != tt.wantCatalogNo {
+				t.Errorf("label/catalog = %q/%q, want %q/%q",
+					got.Label, got.CatalogNumber, tt.wantLabel, tt.wantCatalogNo)
+			}
+		})
+	}
+}
+
 // TestByDiscIDAlbumMatchesWhipperReleaseTitle pins Album to whipper's %d
 // rendering (disambiguation, disc N of M, medium title) and Tracks to the
 // medium the disc ID actually matched, not the release's first medium.

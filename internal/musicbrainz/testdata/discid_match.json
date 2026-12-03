@@ -10,8 +10,9 @@
       "barcode": "888750534922",
       "packaging": "Digipak",
       "label-info": [
-        { "label": { "name": "Republic Records" } },
-        { "catalog-number": "88875053492", "label": null }
+        { "label": { "name": "Sparse Label" } },
+        { "catalog-number": "SPARSE-CAT", "label": null },
+        { "catalog-number": "88875053492", "label": { "name": "Republic Records" } }
       ],
       "release-group": { "id": "33333333-3333-3333-3333-333333333333" },
       "artist-credit": [

@@ -242,16 +242,21 @@ func (r releaseJSON) toRelease(discID string) Release {
 		Barcode:          r.Barcode,
 		Packaging:        r.Packaging,
 	}
-	for _, info := range r.LabelInfo {
-		if rel.Label == "" {
+	var firstLabelInfo *labelInfoJSON
+	for i := range r.LabelInfo {
+		info := &r.LabelInfo[i]
+		if firstLabelInfo == nil && (info.Label.Name != "" || info.CatalogNumber != "") {
+			firstLabelInfo = info
+		}
+		if info.Label.Name != "" && info.CatalogNumber != "" {
 			rel.Label = info.Label.Name
-		}
-		if rel.CatalogNumber == "" {
 			rel.CatalogNumber = info.CatalogNumber
-		}
-		if rel.Label != "" && rel.CatalogNumber != "" {
 			break
 		}
+	}
+	if rel.Label == "" && rel.CatalogNumber == "" && firstLabelInfo != nil {
+		rel.Label = firstLabelInfo.Label.Name
+		rel.CatalogNumber = firstLabelInfo.CatalogNumber
 	}
 	if r.Disambiguation != "" {
 		rel.Album += " (" + r.Disambiguation + ")"
