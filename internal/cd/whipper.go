@@ -63,8 +63,10 @@ const DefaultBinary = "whipper"
 const ExpectedVersion = "0.10.0"
 
 // track- and disc-templates whipper lays the rip out with. %A is artist, %d
-// is disc (album) title, %t is the zero-padded track number, %n is track
-// title. Together they produce docs/MANIFEST.md's documented CD layout:
+// is the release title with disambiguation and disc suffix (rendered the
+// same way as musicbrainz.Release.Album, which logPath and the manifest dir
+// rely on), %t is the zero-padded track number, %n is track title. Together
+// they produce docs/MANIFEST.md's documented CD layout:
 // {artist}/{album}/{NN} - {title}.flac.
 const (
 	trackTemplate = "%A/%d/%t - %n"

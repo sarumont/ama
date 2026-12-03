@@ -87,7 +87,14 @@ type Release struct {
 	MBReleaseID      string
 	MBReleaseGroupID string
 	Artist           string
-	Album            string
+	// Album is the release title exactly as whipper renders its %d path
+	// template: title, then " (disambiguation)", then " (Disc N of M)" on a
+	// multi-disc release, then ": medium title" (whipper/common/mbngs.py).
+	// That keeps self-titled albums ("Weezer (Blue Album)", "Weezer (Gold
+	// Album)") and each disc of a set in their own directory, and it is the
+	// directory whipper writes to, so AMA's manifest dir and internal/cd's log
+	// path both derive from it.
+	Album string
 	// Year is the release date's year component, or 0 when MusicBrainz has
 	// no usable date for this release.
 	Year int
@@ -155,12 +162,13 @@ type discIDResponse struct {
 }
 
 type releaseJSON struct {
-	ID           string             `json:"id"`
-	Title        string             `json:"title"`
-	Date         string             `json:"date"`
-	ReleaseGroup releaseGroupJSON   `json:"release-group"`
-	ArtistCredit []artistCreditJSON `json:"artist-credit"`
-	Media        []mediumJSON       `json:"media"`
+	ID             string             `json:"id"`
+	Title          string             `json:"title"`
+	Disambiguation string             `json:"disambiguation"`
+	Date           string             `json:"date"`
+	ReleaseGroup   releaseGroupJSON   `json:"release-group"`
+	ArtistCredit   []artistCreditJSON `json:"artist-credit"`
+	Media          []mediumJSON       `json:"media"`
 }
 
 type releaseGroupJSON struct {
@@ -175,7 +183,14 @@ type artistCreditJSON struct {
 }
 
 type mediumJSON struct {
-	Tracks []trackJSON `json:"tracks"`
+	Position int         `json:"position"`
+	Title    string      `json:"title"`
+	Discs    []discJSON  `json:"discs"`
+	Tracks   []trackJSON `json:"tracks"`
+}
+
+type discJSON struct {
+	ID string `json:"id"`
 }
 
 type trackJSON struct {
@@ -185,11 +200,10 @@ type trackJSON struct {
 	Length int `json:"length"`
 }
 
-// toRelease converts the wire shape into AMA's own domain type. Only the
-// first medium's track list is used: querying by disc ID scopes the response
-// to the medium that TOC actually matches, so a release response ever
-// carries more than one medium is not expected in practice.
-func (r releaseJSON) toRelease() Release {
+// toRelease converts the wire shape into AMA's own domain type. A disc ID
+// lookup returns every medium of a multi-disc release, so the medium whose
+// discs include discID is the one used for Tracks and Album's disc suffix.
+func (r releaseJSON) toRelease(discID string) Release {
 	rel := Release{
 		MBReleaseID:      r.ID,
 		MBReleaseGroupID: r.ReleaseGroup.ID,
@@ -197,9 +211,18 @@ func (r releaseJSON) toRelease() Release {
 		Album:            r.Title,
 		Year:             parseYear(r.Date),
 	}
-	if len(r.Media) > 0 {
-		rel.Tracks = make([]Track, 0, len(r.Media[0].Tracks))
-		for _, t := range r.Media[0].Tracks {
+	if r.Disambiguation != "" {
+		rel.Album += " (" + r.Disambiguation + ")"
+	}
+	if medium, ok := r.matchingMedium(discID); ok {
+		if len(r.Media) > 1 {
+			rel.Album += fmt.Sprintf(" (Disc %d of %d)", medium.Position, len(r.Media))
+		}
+		if medium.Title != "" {
+			rel.Album += ": " + medium.Title
+		}
+		rel.Tracks = make([]Track, 0, len(medium.Tracks))
+		for _, t := range medium.Tracks {
 			number, _ := strconv.Atoi(t.Number) // best-effort; 0 for non-numeric
 			rel.Tracks = append(rel.Tracks, Track{
 				Number:          number,
@@ -209,6 +232,23 @@ func (r releaseJSON) toRelease() Release {
 		}
 	}
 	return rel
+}
+
+// matchingMedium returns the medium whose discs include discID -- the last
+// one, as whipper's own loop ends up using -- falling back to the first
+// medium when none lists it.
+func (r releaseJSON) matchingMedium(discID string) (mediumJSON, bool) {
+	for i := len(r.Media) - 1; i >= 0; i-- {
+		for _, d := range r.Media[i].Discs {
+			if d.ID == discID {
+				return r.Media[i], true
+			}
+		}
+	}
+	if len(r.Media) > 0 {
+		return r.Media[0], true
+	}
+	return mediumJSON{}, false
 }
 
 // joinArtistCredit renders a release's artist-credit array as a single
@@ -291,7 +331,7 @@ func (c *Client) byDiscIDOnce(ctx context.Context, discID string) ([]Release, er
 
 	releases := make([]Release, 0, len(body.Releases))
 	for _, r := range body.Releases {
-		releases = append(releases, r.toRelease())
+		releases = append(releases, r.toRelease(discID))
 	}
 	return releases, nil
 }
