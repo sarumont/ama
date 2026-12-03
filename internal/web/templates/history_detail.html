@@ -12,6 +12,7 @@
 {{define "content"}}
 <p><a href="/history">&larr; History</a></p>
 <h1>{{.Title}}</h1>
+{{with .CoverArt}}<img class="cover-art" src="{{.}}" alt="Cover art">{{end}}
 
 <dl class="disc-summary">
   <dt>Status</dt><dd>{{template "status-badge" .Status}}</dd>

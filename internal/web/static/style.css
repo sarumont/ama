@@ -193,6 +193,7 @@ section h2 {
 
 .candidate {
   margin: 0.5rem 0;
+  display: flow-root;
 }
 
 .candidate-top {
@@ -285,4 +286,30 @@ form {
 code {
   font-size: 0.85rem;
   word-break: break-all;
+}
+
+img.cover-art {
+  display: block;
+  width: 160px;
+  height: auto;
+  margin: 0.75rem 0;
+  border-radius: 4px;
+}
+
+img.cover-thumb {
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  margin-right: 0.5rem;
+  vertical-align: middle;
+  border-radius: 2px;
+}
+
+img.cover-candidate {
+  float: left;
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  margin-right: 0.75rem;
+  border-radius: 2px;
 }

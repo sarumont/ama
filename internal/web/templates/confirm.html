@@ -57,6 +57,7 @@
       {{if eq $.Manifest.Disc.Type "bluray"}}
         <strong>{{$c.Candidate.Title}}</strong> ({{$c.Candidate.Year}}) — score {{printf "%.2f" $c.Candidate.Score}} — TMDB {{$c.Candidate.TMDBID}}
       {{else}}
+        {{with $c.Candidate.CoverArtURL}}<img class="cover-candidate" src="{{.}}" alt="" loading="lazy">{{end}}
         <strong>{{$c.Candidate.Artist}} — {{$c.Candidate.Album}}</strong>{{if $c.Candidate.Year}} ({{$c.Candidate.Year}}){{end}} — release {{$c.Candidate.MBReleaseID}}
         {{if $c.Details}}<br><small>{{$c.Details}}</small>{{end}}
       {{end}}

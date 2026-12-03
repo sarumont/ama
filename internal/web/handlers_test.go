@@ -260,6 +260,7 @@ func TestHandleConfirmPendingCDShowsDiscAndReleaseDetails(t *testing.T) {
 	mustContain(t, body, "Pending Album (Early pressing) (Disc 2 of 2)")
 	mustContain(t, body, "2020-06-01 · US · CD · 1 track · Official · Jewel Case · Pending Label (CAT-1) · Barcode 123456789")
 	mustNotContain(t, body, " ·  · ")
+	mustContain(t, body, `<img class="cover-candidate" src="https://coverartarchive.org/release/aaaa1111-1111-1111-1111-111111111111/front-250"`)
 }
 
 func TestHandleConfirmPendingSectionsShowPendingNotEmptyTable(t *testing.T) {
@@ -309,6 +310,9 @@ func TestHandleHistoryListsCompletedAndErroredNewestFirst(t *testing.T) {
 	mustContain(t, body, "row-error")
 	mustContain(t, body, "badge-error")
 	mustContain(t, body, "added: yes")
+
+	// A confirmed CD release shows its cover thumbnail.
+	mustContain(t, body, `<img class="cover-thumb" src="https://coverartarchive.org/release/b3f0a4a1-4d05-4f2e-9c39-1f0d4a2f8c11/front-250"`)
 
 	// Each row links to its detail page; the raw manifest path is no longer
 	// a column (it lives on the detail page).
@@ -574,6 +578,11 @@ func TestHandleConfirmSubmitCDCandidateSelect(t *testing.T) {
 	if m.Status != manifest.StatusRipping {
 		t.Errorf("status = %q, want ripping", m.Status)
 	}
+	const cover = "https://coverartarchive.org/release/aaaa1111-1111-1111-1111-111111111111/front-250"
+	if m.Identification.CoverArtURL != cover {
+		t.Errorf("CoverArtURL = %q, want %q", m.Identification.CoverArtURL, cover)
+	}
+	mustContain(t, get(t, srv, "/api/queue").Body.String(), `<img class="cover-art" src="`+cover+`"`)
 }
 
 func TestHandleConfirmSubmitCDManualQuery(t *testing.T) {
