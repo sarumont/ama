@@ -193,7 +193,14 @@ section h2 {
 
 .candidate {
   margin: 0.5rem 0;
-  display: flow-root;
+}
+
+/* Contain a floated .cover-candidate without changing the li's display,
+   which would drop the ordered-list markers. */
+.candidate::after {
+  content: "";
+  display: block;
+  clear: both;
 }
 
 .candidate-top {

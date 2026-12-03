@@ -33,7 +33,7 @@
   <tbody>
     {{range .Rows}}
     <tr class="{{if eq .Status "error"}}row-error{{else if .Warnings}}row-warning{{end}}">
-      <td>{{with .CoverArt}}<img class="cover-thumb" src="{{.}}" alt="" loading="lazy">{{end}}<a href="/history/{{.ID}}">{{.Title}}</a></td>
+      <td>{{with .CoverArt}}<img class="cover-thumb" src="{{.}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{end}}<a href="/history/{{.ID}}">{{.Title}}</a></td>
       <td>{{.DiscType}}</td>
       <td>{{.DetectedAtShort}}</td>
       <td>{{template "status-badge" .Status}}{{if .Warnings}} <span class="flag">warnings</span>{{end}}</td>

@@ -365,6 +365,7 @@ func TestHandleHistoryDetail(t *testing.T) {
 	mustContain(t, body, manifestPath)
 	mustContain(t, body, `&#34;id&#34;: &#34;`+id+`&#34;`) // raw manifest JSON, escaped
 	mustContain(t, body, `href="/confirm/`+id+`"`)
+	mustNotContain(t, body, `class="cover-art"`) // Blu-ray: no cover_art_url
 
 	if err := os.WriteFile(manifest.LogPath(manifestPath), []byte("level=INFO msg=\"blu-ray disc detected\"\n"), 0o644); err != nil {
 		t.Fatalf("writing log: %v", err)
@@ -372,6 +373,12 @@ func TestHandleHistoryDetail(t *testing.T) {
 	body = get(t, srv, "/history/"+id).Body.String()
 	mustContain(t, body, `msg=&#34;blu-ray disc detected&#34;`)
 	mustNotContain(t, body, "No log was recorded")
+}
+
+func TestHandleHistoryDetailCDShowsCoverArt(t *testing.T) {
+	srv := newHandlerTestServer(t, "", testdataMusic)
+	body := get(t, srv, "/history/55555555-5555-5555-5555-555555555555").Body.String()
+	mustContain(t, body, `<img class="cover-art" src="https://coverartarchive.org/release/b3f0a4a1-4d05-4f2e-9c39-1f0d4a2f8c11/front-250"`)
 }
 
 func TestHandleHistoryFlagsWarningsOnCompleteRip(t *testing.T) {

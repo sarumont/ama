@@ -23,7 +23,7 @@
 {{define "queue-panel"}}
 <div id="queue-panel" hx-get="/api/queue" hx-trigger="every 3s" hx-swap="outerHTML">
 {{with .Current}}
-  {{with .CoverArt}}<img class="cover-art" src="{{.}}" alt="Cover art">{{end}}
+  {{with .CoverArt}}<img class="cover-art" src="{{.}}" alt="" referrerpolicy="no-referrer">{{end}}
   <dl class="disc-summary">
     <dt>Label</dt><dd>{{.DiscLabel}}</dd>
     <dt>Device</dt><dd>{{.Device}}</dd>
