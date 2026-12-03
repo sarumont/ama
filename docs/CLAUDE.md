@@ -98,7 +98,11 @@ The manifest is written multiple times during a rip:
 - After identification confirmed: status = "ripping"
 - After rip complete: status = "analyzing", tracks populated
 - After subtitle analysis: subtitles populated, status = "pending_ocr"
-- After Radarr import: radarr fields populated, status = "complete"
+- After the Radarr handoff: radarr fields populated (when it succeeded)
+- End of pipeline: status = "complete", unless an earlier step already set
+  "error". A Radarr failure is a warning, not an error, so it does not block
+  "complete". Radarr is skipped entirely when there is no `tmdb_id` (a
+  manually typed title).
 
 Always write atomically (write to temp file, rename).
 
@@ -129,6 +133,10 @@ Always write atomically (write to temp file, rename).
 ## Out of Scope (v1)
 
 - DVD ripping
-- TV series / Sonarr integration
+- TV series / Sonarr integration — TV is a separate path, planned for later
+  (#84, #28)
+- UHD (4K) Blu-ray and 3D (MVC) Blu-ray — unsupported
+- MakeMKV beta keys — AMA never fetches or rotates the public beta key; users
+  supply a purchased MakeMKV license key
 - Automated extras classification (handled by separate manual workflow)
 - Transcoding of any kind

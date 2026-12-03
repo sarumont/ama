@@ -15,7 +15,8 @@ missing link between a physical disc and a well-organized Plex/Jellyfin library.
   confirmation step
 - **Subtitle handling** — PGS track analysis, forced-track detection, and
   PGS → SRT OCR conversion (tesseract-backed)
-- **Radarr/Sonarr integration** — automatic add + import scan trigger
+- **Radarr integration** — automatic add + import scan trigger (Sonarr/TV is
+  planned, not yet wired)
 - **JSON manifest** — every rip produces a structured manifest for audit,
   downstream tooling, and extras sorting workflows
 - **Simple web UI** — disc queue, identification confirmation, rip history
@@ -24,6 +25,8 @@ missing link between a physical disc and a well-organized Plex/Jellyfin library.
 
 - Transcoding or re-encoding of any kind
 - DVD ripping (planned for v2)
+- TV series / Sonarr (separate path, planned)
+- UHD (4K) and 3D Blu-ray
 - Automated extras classification (handled by separate workflow)
 
 ## Architecture
