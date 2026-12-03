@@ -291,7 +291,7 @@ func LogPath(manifestPath string) string {
 // way the manifest does rather than rebuilding the convention.
 func Dir(root string, m *Manifest) string {
 	if m.Disc.Type == DiscTypeCD {
-		if artist := sanitize(m.Identification.Artist); artist != "" {
+		if artist := sanitizeCD(m.Identification.Artist); artist != "" {
 			return filepath.Join(root, artist, name(m))
 		}
 	}
@@ -309,7 +309,7 @@ func Dir(root string, m *Manifest) string {
 // after identification is confirmed.
 func name(m *Manifest) string {
 	if m.Disc.Type == DiscTypeCD {
-		if album := sanitize(m.Identification.Album); album != "" {
+		if album := sanitizeCD(m.Identification.Album); album != "" {
 			return album
 		}
 		return fallbackID(m)
@@ -349,6 +349,25 @@ func sanitize(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "/", "-"))
 	if s == "." || s == ".." {
 		return ""
+	}
+	return s
+}
+
+// sanitizeCD makes an artist or album a CD path element the way whipper's
+// PathFilter does at AMA's defaults, because a CD's manifest directory is
+// whipper's output directory and the two must agree (see
+// internal/cd.sanitizePathComponent, which mirrors the same filter to find
+// whipper's log): "/" and NUL become "_", and so does a leading ".", which
+// also rules out "." and ".." traversal. A blank string returns "" so the
+// caller falls back as sanitize's callers do.
+func sanitizeCD(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "/", "_")
+	s = strings.ReplaceAll(s, "\x00", "_")
+	if strings.HasPrefix(s, ".") {
+		s = "_" + s[1:]
 	}
 	return s
 }

@@ -623,6 +623,17 @@ func TestPathAndDir(t *testing.T) {
 			wantPath: "/media/library/music/Jamestown Revival/The Education of a Wandering Man/The Education of a Wandering Man.manifest.json",
 		},
 		{
+			// Must match whipper's PathFilter, which writes the rip there.
+			name: "cd separators and leading dot follow whipper",
+			root: "/media/library/music",
+			manifest: &Manifest{
+				Disc:           Disc{Type: DiscTypeCD},
+				Identification: Identification{Artist: "AC/DC", Album: ".38 Special/Live"},
+			},
+			wantDir:  "/media/library/music/AC_DC/_38 Special_Live",
+			wantPath: "/media/library/music/AC_DC/_38 Special_Live/_38 Special_Live.manifest.json",
+		},
+		{
 			name: "cd without a known artist",
 			root: "/media/library/music",
 			manifest: &Manifest{
