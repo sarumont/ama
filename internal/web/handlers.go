@@ -1,7 +1,7 @@
 package web
 
 // This file implements the three read-only views (queue, confirm, history)
-// and the /api/status/:id HTMX polling fragment. None of these handlers ever
+// and the /api/queue HTMX polling fragment. None of these handlers ever
 // mutate a manifest — see docs/CLAUDE.md, "Web UI is read-mostly": the only
 // mutating actions (confirm identification, override a track's role, set a
 // forced subtitle) are wired into confirm.html as hx-post targets but their
@@ -23,6 +23,7 @@ package web
 // that. This is deliberately not built out further than today's need.
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -108,7 +109,7 @@ type queueViewData struct {
 
 // statusView is the template-ready view of the currently active manifest,
 // shared between the inline render in queue.html and the standalone
-// /api/status/:id fragment (handleStatus), which is why every field here is
+// /api/queue fragment (handleQueuePanel), which is why every field here is
 // already display-safe (manifest.Manifest's pointer fields resolved, times
 // and sizes formatted) rather than the raw manifest types.
 type statusView struct {
@@ -175,16 +176,50 @@ func discLabel(m *manifest.Manifest) string {
 }
 
 // handleQueue renders the "/" view: the one disc currently in the drive, if
-// any. "Current" is whichever manifest is not yet complete or errored; per
-// docs/CLAUDE.md there is never more than one ("no background queue"), but if
-// data on disk ever violates that (e.g. a stale manifest left by a crash),
-// the most recently detected one wins rather than an arbitrary one.
+// any. See activeQueueView for which manifest counts as current.
 func (s *Server) handleQueue(w http.ResponseWriter, r *http.Request) {
-	entries, err := s.loadManifests()
+	data, err := s.activeQueueView()
 	if err != nil {
 		s.log.Error("loading manifests", "err", err)
 		s.renderError(w, r, http.StatusInternalServerError, "Error", "Could not read manifests.")
 		return
+	}
+	data.CurrentPath = r.URL.Path
+	s.render(w, http.StatusOK, "queue.html", data)
+}
+
+// handleQueuePanel returns the HTMX fragment the queue page polls
+// (GET /api/queue). It renders queue.html's "queue-panel" template directly
+// rather than a full page — HTMX swaps this straight into the DOM. It
+// re-picks the active manifest on every poll, so a newly inserted disc
+// replaces a finished one (or the empty state) without a page refresh.
+func (s *Server) handleQueuePanel(w http.ResponseWriter, _ *http.Request) {
+	data, err := s.activeQueueView()
+	if err != nil {
+		s.log.Error("loading manifests", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	// Buffer like render() so a template error yields a 500, not a partial 200.
+	var buf bytes.Buffer
+	if err := s.pages["queue.html"].ExecuteTemplate(&buf, "queue-panel", data); err != nil {
+		s.log.Error("rendering template", "template", "queue-panel", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = buf.WriteTo(w)
+}
+
+// activeQueueView builds the queue view model. "Current" is whichever
+// manifest is not yet complete or errored; per docs/CLAUDE.md there is never
+// more than one ("no background queue"), but if data on disk ever violates
+// that (e.g. a stale manifest left by a crash), the most recently detected
+// one wins rather than an arbitrary one.
+func (s *Server) activeQueueView() (queueViewData, error) {
+	entries, err := s.loadManifests()
+	if err != nil {
+		return queueViewData{}, err
 	}
 
 	var active *manifest.Manifest
@@ -198,39 +233,12 @@ func (s *Server) handleQueue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	data := queueViewData{CurrentPath: r.URL.Path}
+	var data queueViewData
 	if active != nil {
 		v := buildStatusView(active)
 		data.Current = &v
 	}
-	s.render(w, http.StatusOK, "queue.html", data)
-}
-
-// handleStatus returns the HTMX progress fragment for one rip
-// (GET /api/status/:id). It renders queue.html's "status-fragment" template
-// directly rather than a full page — HTMX swaps this straight into the DOM.
-func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	entries, err := s.loadManifests()
-	if err != nil {
-		s.log.Error("loading manifests", "err", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-
-	entry, ok := findManifest(entries, id)
-	if !ok {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`<div id="status-panel">Unknown rip.</div>`))
-		return
-	}
-
-	view := buildStatusView(entry.Manifest)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.pages["queue.html"].ExecuteTemplate(w, "status-fragment", view); err != nil {
-		s.log.Error("rendering template", "template", "status-fragment", "err", err)
-	}
+	return data, nil
 }
 
 // --- Confirm ("/confirm/:id") ---------------------------------------------

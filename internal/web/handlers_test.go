@@ -149,7 +149,8 @@ func TestHandleQueueEmpty(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	mustContain(t, rec.Body.String(), "No disc in the drive")
-	mustNotContain(t, rec.Body.String(), "hx-get")
+	// The empty state must still poll, or a newly inserted disc never shows.
+	mustContain(t, rec.Body.String(), `hx-get="/api/queue"`)
 }
 
 func TestHandleQueueRipping(t *testing.T) {
@@ -164,7 +165,7 @@ func TestHandleQueueRipping(t *testing.T) {
 	mustContain(t, body, "Ripping Now")
 	mustContain(t, body, "badge-ripping")
 	// Polling must be wired for an in-progress rip.
-	mustContain(t, body, `hx-get="/api/status/33333333-3333-3333-3333-333333333333"`)
+	mustContain(t, body, `hx-get="/api/queue"`)
 	mustContain(t, body, "every 3s")
 }
 
@@ -364,43 +365,50 @@ func TestHandleHistoryFlagsWarningsOnCompleteRip(t *testing.T) {
 	mustContain(t, body, "low identification confidence")
 }
 
-// --- GET /api/status/:id -----------------------------------------------------
+// --- GET /api/queue ----------------------------------------------------------
 
-func TestHandleStatusUnknownID(t *testing.T) {
-	srv := newHandlerTestServer(t, t.TempDir(), t.TempDir())
-	rec := get(t, srv, "/api/status/does-not-exist")
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", rec.Code)
+func TestHandleQueuePanelFragment(t *testing.T) {
+	srv := newHandlerTestServer(t, testdataMovies+"/Ripping Now (2026)", "")
+	rec := get(t, srv, "/api/queue")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 		t.Errorf("Content-Type = %q, want text/html", ct)
-	}
-	mustContain(t, rec.Body.String(), "Unknown rip")
-}
-
-func TestHandleStatusFragment(t *testing.T) {
-	srv := newHandlerTestServer(t, testdataMovies+"/Ripping Now (2026)", "")
-	rec := get(t, srv, "/api/status/33333333-3333-3333-3333-333333333333")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
 	// A fragment, not a full page.
 	mustNotContain(t, body, "<!doctype html>")
 	mustContain(t, body, "badge-ripping")
+	mustContain(t, body, `hx-get="/api/queue"`)
+	mustContain(t, body, "every 3s")
+	// outerHTML replaces the panel wholesale, re-arming its own poll.
+	mustContain(t, body, `hx-swap="outerHTML"`)
+}
+
+// A finished rip drops out of the queue, but the panel keeps polling so the
+// next disc shows up.
+func TestHandleQueuePanelKeepsPollingOnceComplete(t *testing.T) {
+	srv := newHandlerTestServer(t, testdataMovies+"/Iron Man 3 (2013)", "")
+	body := get(t, srv, "/api/queue").Body.String()
+	mustContain(t, body, "No disc in the drive")
+	mustContain(t, body, `hx-get="/api/queue"`)
 	mustContain(t, body, "every 3s")
 }
 
-func TestHandleStatusStopsPollingOnceComplete(t *testing.T) {
-	srv := newHandlerTestServer(t, testdataMovies+"/Iron Man 3 (2013)", "")
-	rec := get(t, srv, "/api/status/11111111-1111-1111-1111-111111111111")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
+// A disc inserted after the page loaded must appear on the next poll.
+func TestHandleQueuePanelPicksUpNewDisc(t *testing.T) {
+	root := t.TempDir()
+	srv := newHandlerTestServer(t, root, "")
+	mustContain(t, get(t, srv, "/api/queue").Body.String(), "No disc in the drive")
+
+	if err := os.CopyFS(filepath.Join(root, "Ripping Now (2026)"), os.DirFS(testdataMovies+"/Ripping Now (2026)")); err != nil {
+		t.Fatalf("copying fixture: %v", err)
 	}
-	body := rec.Body.String()
-	mustContain(t, body, "badge-complete")
-	mustNotContain(t, body, "hx-get")
-	mustNotContain(t, body, "hx-trigger")
+	body := get(t, srv, "/api/queue").Body.String()
+	mustContain(t, body, "RIPPING_NOW")
+	mustContain(t, body, "badge-ripping")
+	mustContain(t, body, `hx-get="/api/queue"`)
 }
 
 // --- POST /confirm/:id (#23) ------------------------------------------------

@@ -51,12 +51,12 @@ func TestRoutes(t *testing.T) {
 	}{
 		// With no output roots configured, newTestServer's config has no
 		// manifests to find: queue and history render their empty states,
-		// confirm and status 404 on the unknown id. See handlers_test.go for
+		// confirm 404s on the unknown id. See handlers_test.go for
 		// coverage of populated manifests.
 		{"queue", "/", http.StatusOK, "No disc in the drive"},
 		{"confirm", "/confirm/abc123", http.StatusNotFound, "Not Found"},
 		{"history", "/history", http.StatusOK, "Nothing has been ripped yet"},
-		{"status", "/api/status/abc123", http.StatusNotFound, "Unknown rip"},
+		{"queue panel", "/api/queue", http.StatusOK, "No disc in the drive"},
 		{"static htmx", "/static/htmx.min.js", http.StatusOK, "htmx"},
 		{"unknown", "/nope", http.StatusNotFound, ""},
 		{"unknown under root", "/confirm", http.StatusNotFound, ""},

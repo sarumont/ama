@@ -173,7 +173,7 @@ Each rip's log is written beside its manifest as `{base}.rip.txt` (the
 daemon's log records, teed while that rip is in flight). Not `.log`: released
 whipper refuses to rip into a directory holding any `*.log`.
 
-No JavaScript framework. HTMX polls `/api/status/:id` for progress updates.
+No JavaScript framework. HTMX polls `/api/queue` for queue/progress updates.
 
 ## Manifest
 

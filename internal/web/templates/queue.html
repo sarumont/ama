@@ -6,25 +6,23 @@
   Data: queueViewData (handlers.go) — CurrentPath, and Current, which is nil
   for the empty state (no disc in the drive / nothing active).
 
-  status-fragment is also executed directly by handleStatus for
-  GET /api/status/:id, outside of "layout" — see handlers.go — so it must
-  render standalone from a *statusView with no dependency on queueViewData.
+  queue-panel is also executed directly by handleQueuePanel for
+  GET /api/queue, outside of "layout" — see handlers.go — so it must render
+  standalone from a queueViewData with no dependency on CurrentPath. It
+  always polls, whatever state it is in, so a newly inserted disc (or the
+  current one finishing) shows up without a page refresh.
 */}}
 
 {{define "title"}}Queue{{end}}
 
 {{define "content"}}
 <h1>Queue</h1>
-{{if .Current}}
-  {{template "status-fragment" .Current}}
-{{else}}
-  <p class="empty-state">No disc in the drive. Insert a Blu-ray or CD to get started.</p>
-{{end}}
+{{template "queue-panel" .}}
 {{end}}
 
-{{define "status-fragment"}}
-{{if .}}
-<div id="status-panel"{{if and (ne .Status "complete") (ne .Status "error")}} hx-get="/api/status/{{.ID}}" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
+{{define "queue-panel"}}
+<div id="queue-panel" hx-get="/api/queue" hx-trigger="every 3s" hx-swap="outerHTML">
+{{with .Current}}
   <dl class="disc-summary">
     <dt>Label</dt><dd>{{.DiscLabel}}</dd>
     <dt>Device</dt><dd>{{.Device}}</dd>
@@ -46,6 +44,8 @@
   {{end}}
 
   {{template "warnings" .}}
-</div>
+{{else}}
+  <p class="empty-state">No disc in the drive. Insert a Blu-ray or CD to get started.</p>
 {{end}}
+</div>
 {{end}}
