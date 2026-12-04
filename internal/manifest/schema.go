@@ -103,6 +103,11 @@ type Manifest struct {
 	// disc is identified and the rip begins; zero until then.
 	RippedAt time.Time `json:"ripped_at"`
 	Status   Status    `json:"status"`
+	// Progress is the rip tool's most recent progress report, overwritten
+	// in place as the rip runs. It is advisory and transient: it is only
+	// meaningful while Status is ripping, and is left at its last value
+	// afterwards. Omitted until the first report arrives.
+	Progress *Progress `json:"progress,omitempty"`
 
 	Disc           Disc           `json:"disc"`
 	Identification Identification `json:"identification"`
@@ -212,6 +217,17 @@ func marshalTracks(discType DiscType, tracks []Track) ([]json.RawMessage, error)
 		out[i] = b
 	}
 	return out, nil
+}
+
+// Progress is a rip tool's progress report, shared by the Blu-ray and CD
+// variants.
+type Progress struct {
+	// Operation is what the tool is currently doing, in its own words
+	// (e.g. MakeMKV's "Saving to MKV file").
+	Operation string `json:"operation"`
+	// Percent is overall progress, 0–100.
+	Percent   float64   `json:"percent"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Disc describes the physical disc.

@@ -4,6 +4,7 @@
   "detected_at": "2026-09-22T10:00:00Z",
   "ripped_at": "2026-09-22T10:01:00Z",
   "status": "ripping",
+  "progress": { "operation": "Saving all titles to MKV files", "percent": 42.7, "updated_at": "2026-09-22T10:30:00Z" },
 
   "disc": {
     "type": "bluray",

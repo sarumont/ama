@@ -38,6 +38,12 @@
     <p><a class="button" href="/confirm/{{.ID}}">Confirm identification &rarr;</a></p>
   {{else if eq .Status "ripping"}}
     <p class="progress-note">Ripping in progress{{if .TrackCount}} — {{.TrackCount}} track(s) recorded so far{{end}}.</p>
+    {{if .ProgressOp}}
+    <div class="rip-progress">
+      <span>{{.ProgressOp}} — {{.ProgressPercent}}%</span>
+      <progress max="100" value="{{.ProgressPercent}}">{{.ProgressPercent}}%</progress>
+    </div>
+    {{end}}
   {{else if eq .Status "analyzing"}}
     <p class="progress-note">Analyzing subtitles.</p>
   {{else if eq .Status "pending_ocr"}}

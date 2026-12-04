@@ -164,6 +164,8 @@ func TestHandleQueueRipping(t *testing.T) {
 	mustContain(t, body, "/dev/sr0")
 	mustContain(t, body, "Ripping Now")
 	mustContain(t, body, "badge-ripping")
+	mustContain(t, body, "Saving all titles to MKV files — 42%")
+	mustContain(t, body, `<progress max="100" value="42">`)
 	// Polling must be wired for an in-progress rip.
 	mustContain(t, body, `hx-get="/api/queue"`)
 	mustContain(t, body, "every 3s")

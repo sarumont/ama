@@ -622,6 +622,10 @@ func TestRipBluRayPipeline(t *testing.T) {
 				}
 			}
 			if len(tt.wantTracks) > 0 {
+				// Throttled: only the first PRGV (12.5%) of the burst lands.
+				if p := m.Progress; tt.fixture == "standard" && (p == nil || p.Operation != "Saving all titles to MKV files" || p.Percent != 12.5) {
+					t.Errorf("progress = %+v, want first PRGV of the rip", p)
+				}
 				if m.Output.MainFeature != tt.wantTracks[0].file {
 					t.Errorf("main_feature = %q, want %q", m.Output.MainFeature, tt.wantTracks[0].file)
 				}

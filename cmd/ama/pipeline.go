@@ -116,6 +116,16 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		return
 	}
 
+	// One disc at a time, so the shared client's callback is this rip's
+	// alone until it returns.
+	progress := newProgressRecorder(path, d.log)
+	d.bluray.OnProgress = func(p bluray.Progress) {
+		if p.Max > 0 {
+			progress.record(p.Operation, 100*float64(p.Total)/float64(p.Max))
+		}
+	}
+	defer func() { d.bluray.OnProgress = nil }()
+
 	source := "dev:" + device
 	allTracks, err := d.bluray.Info(ctx, source)
 	if err != nil {
