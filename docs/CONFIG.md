@@ -129,6 +129,11 @@ you set `AMA_MAKEMKV_ACCEPT_EULA=yes`, after reading the EULA
 <https://www.makemkv.com/eula/>). Without it the container runs normally and
 CD ripping works, but Blu-ray ripping is disabled (startup logs say so).
 
+**MakeMKV license key.** Set `makemkv.key` (`AMA_MAKEMKV_KEY`) to a
+purchased MakeMKV key. AMA deliberately does not fetch or rotate MakeMKV's
+public beta key: if MakeMKV is giving you value, buy it. Without a valid key,
+Blu-ray rips fail once MakeMKV's evaluation period runs out.
+
 To build locally instead of pulling — e.g. to bundle extra Tesseract
 languages — run `docker build -t ama:latest .` and set `image: ama:latest` in
 your compose file.
