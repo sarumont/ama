@@ -636,10 +636,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 			if !slices.Equal(calls, tt.wantRadarr) {
 				t.Errorf("radarr calls = %q, want %q", calls, tt.wantRadarr)
 			}
-			if len(calls) > 0 && m.Identification.TMDBID != nil {
-				if want := fmt.Sprintf("tmdb:%d", *m.Identification.TMDBID); lookupTerm != want {
-					t.Errorf("radarr lookup term = %q, want %q", lookupTerm, want)
-				}
+			// Every case that reaches Radarr confirms Iron Man 3.
+			if want := fmt.Sprintf("tmdb:%d", ironMan3ID); len(calls) > 0 && lookupTerm != want {
+				t.Errorf("radarr lookup term = %q, want %q", lookupTerm, want)
 			}
 			if slices.Contains(calls, "POST /api/v3/command") && scanPath != dir {
 				t.Errorf("radarr scan path = %q, want %q", scanPath, dir)
