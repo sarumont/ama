@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -167,12 +168,9 @@ func (f *fakeSubtitleTools) Run(_ context.Context, name string, args ...string) 
 
 // newTMDBServer answers /search/movie with two candidates, Iron Man 3 an
 // exact match for the disc label, or 503 for every request when down.
-func newTMDBServer(t *testing.T, down bool, calls *int) *httptest.Server {
-	var mu sync.Mutex
+func newTMDBServer(t *testing.T, down bool, calls *atomic.Int32) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		*calls++
-		mu.Unlock()
+		calls.Add(1)
 		if down {
 			http.Error(w, `{"status_code": 0, "status_message": "down"}`, http.StatusServiceUnavailable)
 			return
@@ -391,7 +389,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			// Every ReadDiscInfo failure wraps bluray.ErrNoMetadata today, so a
 			// missing or unreadable META/DL is a warning; the recordError
 			// branch beside it is unreachable.
-			name:          "BDMV read error",
+			name:          "BDMV read error (no META/DL)",
 			fixture:       "standard",
 			confirm:       ironMan3,
 			wantStatus:    manifest.StatusComplete,
@@ -421,8 +419,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantProcessed: true,
 		},
 		{
-			// MSG:5036 reporting a failed title fails the whole rip (#96), and
-			// the staging dir is left behind (#95).
+			// Current behaviour, not the goal: MSG:5036 reporting one failed
+			// title fails the whole rip (#96), and the staging dir is left
+			// behind (#95). Flip wantStatus/wantStaging when those land.
 			name:        "partial rip",
 			fixture:     "partial",
 			discTitle:   "Iron Man 3",
@@ -507,7 +506,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 
 			movies, temp := t.TempDir(), t.TempDir()
 			stages := &stageRecorder{t: t, root: movies}
-			var tmdbCalls int
+			var tmdbCalls atomic.Int32
 			tmdbSrv := newTMDBServer(t, tt.tmdbDown, &tmdbCalls)
 			radarrSrv := newRadarrServer(t, tt.failAdd, stages)
 
@@ -543,11 +542,15 @@ func TestRipBluRayPipeline(t *testing.T) {
 				radarr:        radarr.NewRadarr(cfg.Radarr, radarrSrv.Client()),
 			}
 
+			mounted := disc.MountedDisc{Kind: disc.KindBluRay, Root: writeBDMV(t, tt.discTitle)}
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				d.ripBluRay(ctx, testDevice, disc.MountedDisc{Kind: disc.KindBluRay, Root: writeBDMV(t, tt.discTitle)})
+				d.ripBluRay(ctx, testDevice, mounted)
 			}()
+			// Registered after the TempDirs, so it runs before their removal:
+			// a test that fails early still stops the pipeline first.
+			t.Cleanup(func() { cancel(); <-done })
 			if tt.confirm != nil {
 				confirmViaManifest(t, ctx, movies, *tt.confirm)
 			}
@@ -571,7 +574,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			checkMessages(t, "warnings", m.Warnings, tt.wantWarnings)
 			checkMessages(t, "errors", m.Errors, tt.wantErrors)
 
-			if got := tmdbCalls > 0; got != tt.wantTMDB {
+			if got := tmdbCalls.Load() > 0; got != tt.wantTMDB {
 				t.Errorf("TMDB queried = %v, want %v", got, tt.wantTMDB)
 			}
 			wantConfirmedBy := "auto"
