@@ -189,21 +189,25 @@ func newTMDBServer(t *testing.T, down bool, calls *atomic.Int32) *httptest.Serve
 }
 
 // radarrServer fakes the three Radarr endpoints notifyRadarr hits, noting the
-// manifest status when the add arrives.
+// manifest status when the add arrives, the lookup term (which carries the
+// TMDB ID being added) and the import scan path.
 type radarrServer struct {
 	*httptest.Server
-	mu    sync.Mutex
-	calls []string
+	mu         sync.Mutex
+	calls      []string
+	lookupTerm string
+	scanPath   string
 }
 
 func newRadarrServer(t *testing.T, failAdd bool, stages *stageRecorder) *radarrServer {
 	s := &radarrServer{}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		s.calls = append(s.calls, r.Method+" "+r.URL.Path)
-		s.mu.Unlock()
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v3/movie/lookup":
+			s.lookupTerm = r.URL.Query().Get("term")
 			_, _ = fmt.Fprintf(w, `[{"tmdbId": %d, "title": "Iron Man 3"}]`, ironMan3ID)
 		case "POST /api/v3/movie":
 			stages.observe("radarr add")
@@ -214,6 +218,11 @@ func newRadarrServer(t *testing.T, failAdd bool, stages *stageRecorder) *radarrS
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id": 7}`))
 		case "POST /api/v3/command":
+			var cmd struct {
+				Path string `json:"path"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&cmd)
+			s.scanPath = cmd.Path
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id": 1}`))
 		default:
@@ -224,10 +233,21 @@ func newRadarrServer(t *testing.T, failAdd bool, stages *stageRecorder) *radarrS
 	return s
 }
 
-func (s *radarrServer) list() []string {
+func (s *radarrServer) list() (calls []string, lookupTerm, scanPath string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.calls)
+	return slices.Clone(s.calls), s.lookupTerm, s.scanPath
+}
+
+// nonFatalTB turns FixtureRunner's Fatalf into Errorf. The fake makemkvcon
+// runs on the pipeline goroutine, where FailNow is not allowed; with this a
+// missing fixture surfaces as a test error plus a runner error the pipeline
+// records, instead of a Goexit that buries the cause.
+type nonFatalTB struct{ testing.TB }
+
+func (n nonFatalTB) Fatalf(format string, args ...any) {
+	n.Helper()
+	n.Errorf(format, args...)
 }
 
 // writeBDMV creates a disc root whose BDMV/META/DL names title, or a bare
@@ -434,7 +454,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantStaging: true,
 		},
 		{
-			name:         "no feature",
+			name:         "no feature (nothing ripped)",
 			fixture:      "empty",
 			discTitle:    "Iron Man 3",
 			threshold:    &autoConfirm,
@@ -501,7 +521,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 
 			movies, temp := t.TempDir(), t.TempDir()
@@ -523,7 +543,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 				log: log,
 				bluray: &bluray.Client{
 					Runner: &fakeMakeMKV{
-						fixtures: testutil.NewFixtureRunner(t, filepath.Join("testdata", "bluray", tt.fixture)),
+						fixtures: testutil.NewFixtureRunner(nonFatalTB{t}, filepath.Join("testdata", "bluray", tt.fixture)),
 						tempRoot: temp,
 						stages:   stages,
 					},
@@ -612,8 +632,17 @@ func TestRipBluRayPipeline(t *testing.T) {
 
 			checkSubtitles(t, m, dir, tt.wantProcessed)
 
-			if got := radarrSrv.list(); !slices.Equal(got, tt.wantRadarr) {
-				t.Errorf("radarr calls = %q, want %q", got, tt.wantRadarr)
+			calls, lookupTerm, scanPath := radarrSrv.list()
+			if !slices.Equal(calls, tt.wantRadarr) {
+				t.Errorf("radarr calls = %q, want %q", calls, tt.wantRadarr)
+			}
+			if len(calls) > 0 && m.Identification.TMDBID != nil {
+				if want := fmt.Sprintf("tmdb:%d", *m.Identification.TMDBID); lookupTerm != want {
+					t.Errorf("radarr lookup term = %q, want %q", lookupTerm, want)
+				}
+			}
+			if slices.Contains(calls, "POST /api/v3/command") && scanPath != dir {
+				t.Errorf("radarr scan path = %q, want %q", scanPath, dir)
 			}
 			switch {
 			case tt.wantArr == nil && m.Radarr != nil:
@@ -670,13 +699,13 @@ func checkSubtitles(t *testing.T, m *manifest.Manifest, dir string, wantProcesse
 	}
 
 	type sub struct {
-		Index     int  `json:"stream_index"`
-		Forced    bool `json:"forced_candidate"`
-		Converted bool `json:"converted"`
+		Index             int
+		Forced, Converted bool
 	}
 	var got []sub
-	raw, _ := json.Marshal(m.Subtitles)
-	_ = json.Unmarshal(raw, &got)
+	for _, s := range m.Subtitles {
+		got = append(got, sub{s.StreamIndex, s.ForcedCandidate, s.Converted})
+	}
 	want := []sub{{2, false, true}, {3, true, true}}
 	if !slices.Equal(got, want) {
 		t.Errorf("subtitles = %+v, want %+v", got, want)
