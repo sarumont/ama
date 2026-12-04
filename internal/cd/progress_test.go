@@ -30,9 +30,9 @@ func TestProgressParser(t *testing.T) {
 	out, errw := p.writer(), p.writer()
 
 	// Split mid-line to exercise buffering across writes.
-	io.WriteString(out, whipperStdout[:40])
-	io.WriteString(out, whipperStdout[40:])
-	io.WriteString(errw, whipperStderr)
+	_, _ = io.WriteString(out, whipperStdout[:40])
+	_, _ = io.WriteString(out, whipperStdout[40:])
+	_, _ = io.WriteString(errw, whipperStderr)
 
 	want := []Progress{
 		{Track: 2, Tracks: 4, Percent: 25},    // reading 0%
@@ -50,8 +50,8 @@ func TestProgressParser(t *testing.T) {
 type teeFakeRunner struct{ fakeRunner }
 
 func (f *teeFakeRunner) RunCaptureTee(ctx context.Context, outTee, errTee io.Writer, name string, args ...string) ([]byte, []byte, error) {
-	outTee.Write(f.stdout)
-	errTee.Write(f.stderr)
+	_, _ = outTee.Write(f.stdout)
+	_, _ = errTee.Write(f.stderr)
 	return f.RunCapture(ctx, name, args...)
 }
 
