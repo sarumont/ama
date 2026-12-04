@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sarumont/ama/config"
@@ -52,12 +53,17 @@ type Options struct {
 	Config *config.Config
 	// Logger receives request logs. Defaults to slog.Default().
 	Logger *slog.Logger
+	// DiscMu is held by the daemon while it processes a disc. Deleting a rip
+	// TryLocks it for the whole deletion and is refused (409) if it is held.
+	// nil gives the server a private mutex (never busy).
+	DiscMu *sync.Mutex
 }
 
 // Server is the AMA web server.
 type Server struct {
 	cfg   *config.Config
 	log   *slog.Logger
+	disc  *sync.Mutex
 	pages map[string]*template.Template
 	mux   *http.ServeMux
 	http  *http.Server
@@ -81,9 +87,14 @@ func New(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("web: parsing templates: %w", err)
 	}
 
+	disc := opts.DiscMu
+	if disc == nil {
+		disc = new(sync.Mutex)
+	}
 	s := &Server{
 		cfg:   opts.Config,
 		log:   logger,
+		disc:  disc,
 		pages: pages,
 		ready: make(chan struct{}),
 	}
@@ -144,10 +155,14 @@ func (s *Server) routes() *http.ServeMux {
 
 	// User actions (#23) — the only writes docs/CLAUDE.md's "Web UI is
 	// read-mostly" allows: confirm disc ID, override a track's role, set a
-	// forced subtitle track.
+	// forced subtitle track, delete a finished rip (#77).
 	mux.HandleFunc("POST /confirm/{id}", s.handleConfirmSubmit)
 	mux.HandleFunc("POST /api/tracks/{id}/{index}/role", s.handleTrackRole)
 	mux.HandleFunc("POST /api/subtitles/{id}/{stream_index}/forced", s.handleSubtitleForced)
+	mux.HandleFunc("GET /history/{id}/delete_confirmation", s.handleDeleteConfirm)
+	// Irreversible, so unlike the field edits above it also rejects
+	// cross-origin (CSRF) requests.
+	mux.Handle("DELETE /history/{id}", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleDelete)))
 
 	// Vendored assets, served locally so the box can be offline.
 	mux.Handle("GET /static/", staticHandler())

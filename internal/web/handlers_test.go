@@ -878,3 +878,320 @@ func TestHandleConfirmSubmitWhileIdentifyingStartsRip(t *testing.T) {
 		t.Errorf("confirmed=%v status=%q, want true %q", got.Identification.Confirmed, got.Status, manifest.StatusRipping)
 	}
 }
+
+// --- GET /history/:id/delete_confirmation, DELETE /history/:id (#77) ---------
+
+func TestHandleDeleteRip(t *testing.T) {
+	const (
+		ironMan   = "11111111-1111-1111-1111-111111111111" // BD complete
+		badDisc   = "22222222-2222-2222-2222-222222222222" // BD error
+		ripping   = "33333333-3333-3333-3333-333333333333"
+		pending   = "44444444-4444-4444-4444-444444444444"
+		jamestown = "55555555-5555-5555-5555-555555555555" // CD complete
+		pendingCD = "77777777-7777-7777-7777-777777777777"
+		analyzing = "88888888-8888-8888-8888-888888888888"
+	)
+
+	// fixture copies both testdata roots and drops a media file, an extras
+	// file and a rip log beside each manifest, so a delete has more than the
+	// manifest to remove.
+	type roots struct{ movies, music string }
+	fixture := func(t *testing.T) roots {
+		r := roots{copyFixtureDir(t, testdataMovies), copyFixtureDir(t, testdataMusic)}
+		for _, root := range []string{r.movies, r.music} {
+			matches, _ := filepath.Glob(filepath.Join(root, "*", "*.manifest.json"))
+			more, _ := filepath.Glob(filepath.Join(root, "*", "*", "*.manifest.json"))
+			for _, mp := range append(matches, more...) {
+				dir := filepath.Dir(mp)
+				writeFile(t, filepath.Join(dir, "title_t00.mkv"), "media")
+				writeFile(t, filepath.Join(dir, "extras", "title_t01.mkv"), "extra")
+				writeFile(t, manifest.LogPath(mp), "log")
+			}
+		}
+		return r
+	}
+	idSetup := func(id string) func(*testing.T) (string, string, string) {
+		return func(t *testing.T) (string, string, string) {
+			r := fixture(t)
+			return r.movies, r.music, id
+		}
+	}
+
+	tests := []struct {
+		name string
+		// setup returns the server's roots and the id to delete.
+		setup    func(t *testing.T) (movies, music, id string)
+		wantCode int      // for both GET and POST
+		wantGone []string // relative to movies (m:) or music (c:) root; [0] is the rip dir
+		wantKept []string
+		wantLink bool // history detail shows "Delete rip"
+		busy     bool // daemon is processing a disc
+	}{
+		{
+			name: "blu-ray complete",
+			setup: func(t *testing.T) (string, string, string) {
+				r := fixture(t)
+				return r.movies, r.music, ironMan
+			},
+			wantCode: http.StatusOK,
+			wantGone: []string{"m:Iron Man 3 (2013)"},
+			wantKept: []string{"m:", "m:Bad Disc (2020)", "c:Jamestown Revival"},
+			wantLink: true,
+		},
+		{
+			name: "blu-ray error",
+			setup: func(t *testing.T) (string, string, string) {
+				r := fixture(t)
+				return r.movies, r.music, badDisc
+			},
+			wantCode: http.StatusOK,
+			wantGone: []string{"m:Bad Disc (2020)"},
+			wantKept: []string{"m:", "m:Iron Man 3 (2013)"},
+			wantLink: true,
+		},
+		{
+			name: "cd complete prunes empty artist dir",
+			setup: func(t *testing.T) (string, string, string) {
+				r := fixture(t)
+				return r.movies, r.music, jamestown
+			},
+			wantCode: http.StatusOK,
+			wantGone: []string{"c:Jamestown Revival/The Education of a Wandering Man", "c:Jamestown Revival"},
+			wantKept: []string{"c:", "c:Pending Artist/Pending CD (2026)", "m:Iron Man 3 (2013)"},
+			wantLink: true,
+		},
+		{
+			name: "cd artist dir with another album is kept",
+			setup: func(t *testing.T) (string, string, string) {
+				r := fixture(t)
+				writeFile(t, filepath.Join(r.music, "Jamestown Revival", "Other Album", "01.flac"), "x")
+				return r.movies, r.music, jamestown
+			},
+			wantCode: http.StatusOK,
+			wantGone: []string{"c:Jamestown Revival/The Education of a Wandering Man"},
+			wantKept: []string{"c:Jamestown Revival/Other Album/01.flac"},
+			wantLink: true,
+		},
+		{name: "ripping is refused", setup: idSetup(ripping), wantCode: http.StatusConflict, wantKept: []string{"m:Ripping Now (2026)/title_t00.mkv"}},
+		{name: "pending_confirmation is refused", setup: idSetup(pending), wantCode: http.StatusConflict, wantKept: []string{"m:Pending Confirm (2026)/title_t00.mkv"}},
+		{name: "analyzing is refused", setup: idSetup(analyzing), wantCode: http.StatusConflict, wantKept: []string{"m:In Progress (2026)/title_t00.mkv"}},
+		{name: "pending cd is refused", setup: idSetup(pendingCD), wantCode: http.StatusConflict, wantKept: []string{"c:Pending Artist/Pending CD (2026)/title_t00.mkv"}},
+		{name: "unknown id", setup: idSetup("no-such-id"), wantCode: http.StatusNotFound},
+		{name: "path traversal id", setup: idSetup("..%2F.."), wantCode: http.StatusNotFound, wantKept: []string{"m:", "c:"}},
+		{
+			name: "manifest in the root itself is refused",
+			setup: func(t *testing.T) (string, string, string) {
+				root := t.TempDir()
+				copyFile(t, filepath.Join(testdataMovies, "Iron Man 3 (2013)", "Iron Man 3 (2013).manifest.json"), filepath.Join(root, "Iron Man 3 (2013).manifest.json"))
+				return root, "", ironMan
+			},
+			wantCode: http.StatusForbidden,
+			wantKept: []string{"m:Iron Man 3 (2013).manifest.json"},
+			wantLink: true,
+		},
+		{
+			name: "directory holding another rip's manifest is refused",
+			setup: func(t *testing.T) (string, string, string) {
+				r := fixture(t)
+				copyFile(t,
+					filepath.Join(testdataMovies, "Bad Disc (2020)", "Bad Disc (2020).manifest.json"),
+					filepath.Join(r.movies, "Iron Man 3 (2013)", "nested", "Bad Disc (2020).manifest.json"))
+				if err := os.RemoveAll(filepath.Join(r.movies, "Bad Disc (2020)")); err != nil {
+					t.Fatal(err)
+				}
+				return r.movies, r.music, ironMan
+			},
+			wantCode: http.StatusForbidden,
+			wantKept: []string{"m:Iron Man 3 (2013)/title_t00.mkv"},
+			wantLink: true,
+		},
+		{
+			name:     "refused while the daemon is processing a disc",
+			setup:    idSetup(ironMan),
+			busy:     true,
+			wantCode: http.StatusConflict,
+			wantKept: []string{"m:Iron Man 3 (2013)/title_t00.mkv"},
+			wantLink: true,
+		},
+		{
+			name: "unparseable nested manifest is refused",
+			setup: func(t *testing.T) (string, string, string) {
+				r := fixture(t)
+				writeFile(t, filepath.Join(r.movies, "Iron Man 3 (2013)", "nested", "Other.manifest.json"), "{truncated")
+				return r.movies, r.music, ironMan
+			},
+			wantCode: http.StatusForbidden,
+			wantKept: []string{"m:Iron Man 3 (2013)/title_t00.mkv"},
+			wantLink: true,
+		},
+		{
+			name: "directory that is another output root is refused",
+			setup: func(t *testing.T) (string, string, string) {
+				// music=/x, movies=/x/movies, manifest misplaced directly in
+				// the movies root: its directory is inside music but is a root.
+				music := t.TempDir()
+				movies := filepath.Join(music, "movies")
+				copyFile(t, filepath.Join(testdataMovies, "Iron Man 3 (2013)", "Iron Man 3 (2013).manifest.json"), filepath.Join(movies, "Iron Man 3 (2013).manifest.json"))
+				return movies, music, ironMan
+			},
+			wantCode: http.StatusForbidden,
+			wantKept: []string{"m:Iron Man 3 (2013).manifest.json"},
+			wantLink: true,
+		},
+		{
+			name: "nested roots: pruning stops at the inner root",
+			setup: func(t *testing.T) (string, string, string) {
+				music := t.TempDir()
+				movies := filepath.Join(music, "movies")
+				copyFile(t,
+					filepath.Join(testdataMovies, "Iron Man 3 (2013)", "Iron Man 3 (2013).manifest.json"),
+					filepath.Join(movies, "Iron Man 3 (2013)", "Iron Man 3 (2013).manifest.json"))
+				for _, f := range []string{"title_t00.mkv", "extras/t01.mkv", "Iron Man 3 (2013).rip.txt"} {
+					writeFile(t, filepath.Join(movies, "Iron Man 3 (2013)", f), "x")
+				}
+				return movies, music, ironMan
+			},
+			wantCode: http.StatusOK,
+			wantGone: []string{"m:Iron Man 3 (2013)"},
+			wantKept: []string{"m:"},
+			wantLink: true,
+		},
+		{
+			// WalkDir does not descend a symlinked directory, so the
+			// manifest behind it is never found at all.
+			name: "manifest behind a symlinked dir escaping the root is not found",
+			setup: func(t *testing.T) (string, string, string) {
+				outside := copyFixtureDir(t, testdataMovies+"/Iron Man 3 (2013)")
+				root := t.TempDir()
+				if err := os.Symlink(outside, filepath.Join(root, "Iron Man 3 (2013)")); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if _, err := os.Stat(filepath.Join(outside, "Iron Man 3 (2013).manifest.json")); err != nil {
+						t.Errorf("manifest outside the root was touched: %v", err)
+					}
+				})
+				return root, "", ironMan
+			},
+			wantCode: http.StatusNotFound,
+			wantKept: []string{"m:Iron Man 3 (2013)"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			movies, music, id := tt.setup(t)
+			srv := newHandlerTestServer(t, movies, music)
+			if tt.busy {
+				srv.disc.Lock() // the daemon is processing a disc
+				t.Cleanup(srv.disc.Unlock)
+			}
+			resolve := func(rel string) string {
+				root, p := movies, strings.TrimPrefix(rel, "m:")
+				if strings.HasPrefix(rel, "c:") {
+					root, p = music, strings.TrimPrefix(rel, "c:")
+				}
+				return filepath.Join(root, p)
+			}
+
+			detail := get(t, srv, "/history/"+id).Body.String()
+			if got := strings.Contains(detail, `href="/history/`+id+`/delete_confirmation"`); got != tt.wantLink {
+				t.Errorf("detail page delete link = %v, want %v", got, tt.wantLink)
+			}
+
+			rec := get(t, srv, "/history/"+id+"/delete_confirmation")
+			if rec.Code != tt.wantCode {
+				t.Fatalf("GET status = %d, want %d; body: %s", rec.Code, tt.wantCode, rec.Body.String())
+			}
+			if tt.wantCode == http.StatusOK {
+				body := rec.Body.String()
+				mustContain(t, body, "permanently deletes ALL files")
+				dir, err := filepath.EvalSymlinks(resolve(tt.wantGone[0]))
+				if err != nil {
+					t.Fatal(err)
+				}
+				mustContain(t, body, "<code>"+dir+"</code>")
+				mustContain(t, body, "4 (") // manifest, log, media, extra
+				mustContain(t, body, `hx-delete="/history/`+id+`"`)
+			}
+
+			req := httptest.NewRequest(http.MethodDelete, "/history/"+id, nil)
+			rec = httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != tt.wantCode {
+				t.Fatalf("DELETE status = %d, want %d; body: %s", rec.Code, tt.wantCode, rec.Body.String())
+			}
+			if !tt.busy {
+				if !srv.disc.TryLock() {
+					t.Fatal("DELETE left the disc mutex held")
+				}
+				srv.disc.Unlock()
+			}
+			if tt.wantCode == http.StatusOK {
+				if loc := rec.Header().Get("HX-Redirect"); loc != "/history" {
+					t.Errorf("HX-Redirect = %q, want /history", loc)
+				}
+			} else if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+				t.Errorf("error Content-Type = %q, want text/plain for the inline error", ct)
+			}
+			for _, rel := range tt.wantGone {
+				if _, err := os.Lstat(resolve(rel)); !os.IsNotExist(err) {
+					t.Errorf("%s still exists (err=%v)", rel, err)
+				}
+			}
+			for _, rel := range tt.wantKept {
+				if _, err := os.Lstat(resolve(rel)); err != nil {
+					t.Errorf("%s was removed: %v", rel, err)
+				}
+			}
+		})
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func copyFile(t *testing.T, src, dst string) {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dst, string(data))
+}
+
+func TestHandleDeleteRipRejectsCrossOrigin(t *testing.T) {
+	movies := copyFixtureDir(t, testdataMovies)
+	srv := newHandlerTestServer(t, movies, "")
+	dir := filepath.Join(movies, "Iron Man 3 (2013)")
+
+	// Cross-site is refused and leaves the rip alone; same-origin (the
+	// positive control) goes through, proving the refusal came from
+	// CrossOriginProtection rather than another check.
+	for _, tc := range []struct {
+		site     string
+		wantCode int
+		wantKept bool
+	}{
+		{"cross-site", http.StatusForbidden, true},
+		{"same-origin", http.StatusOK, false},
+	} {
+		req := httptest.NewRequest(http.MethodDelete, "/history/11111111-1111-1111-1111-111111111111", nil)
+		req.Header.Set("Sec-Fetch-Site", tc.site)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != tc.wantCode {
+			t.Fatalf("%s: status = %d, want %d; body: %s", tc.site, rec.Code, tc.wantCode, rec.Body.String())
+		}
+		if _, err := os.Stat(dir); (err == nil) != tc.wantKept {
+			t.Errorf("%s: rip dir exists = %v, want %v", tc.site, err == nil, tc.wantKept)
+		}
+	}
+}

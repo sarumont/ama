@@ -168,6 +168,19 @@ a.button {
   font-weight: 600;
 }
 
+button.danger,
+a.button.danger {
+  background: #dc2626;
+  color: #ffffff;
+  border: none;
+  padding: 0.5rem 1rem;
+  border-radius: 0.25rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  margin-right: 0.5rem;
+}
+
 .progress-note {
   color: var(--muted);
 }

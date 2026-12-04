@@ -31,6 +31,10 @@
   <dt>Tracks</dt><dd><a href="/confirm/{{.ID}}">Tracks &amp; identification</a></dd>
 </dl>
 
+{{if or (eq .Status "complete") (eq .Status "error")}}
+<p><a class="button danger" href="/history/{{.ID}}/delete_confirmation">Delete rip&hellip;</a></p>
+{{end}}
+
 {{if or .Warnings .Errors}}
 <section>
   <h2>Warnings &amp; errors</h2>
