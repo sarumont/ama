@@ -192,6 +192,14 @@ a.button.danger {
   color: var(--muted);
 }
 
+.rip-progress progress {
+  display: block;
+  width: 100%;
+  max-width: 32rem;
+  margin-top: 0.25rem;
+  accent-color: var(--accent);
+}
+
 .pending {
   color: var(--muted);
   font-style: italic;

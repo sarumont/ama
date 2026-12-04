@@ -622,6 +622,10 @@ func TestRipBluRayPipeline(t *testing.T) {
 				}
 			}
 			if len(tt.wantTracks) > 0 {
+				// The final 100% PRGV always lands, whatever the throttle dropped.
+				if p := m.Progress; tt.fixture == "standard" && (p == nil || p.Operation != "Saving all titles to MKV files" || p.Percent != 100) {
+					t.Errorf("progress = %+v, want the rip's final PRGV", p)
+				}
 				if m.Output.MainFeature != tt.wantTracks[0].file {
 					t.Errorf("main_feature = %q, want %q", m.Output.MainFeature, tt.wantTracks[0].file)
 				}

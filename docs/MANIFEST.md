@@ -134,6 +134,24 @@ tooling (subtitle OCR processor, Radarr integration, extras sorting workflow).
 Blu-ray rips populate whichever of `radarr`/`sonarr` matches the content type;
 the other is left in its zero state. CD rips omit both blocks entirely.
 
+### Progress
+
+While a rip runs, AMA records the rip tool's latest progress report in a
+top-level `progress` object, shared by Blu-ray and CD manifests:
+
+```json
+"progress": {
+  "operation": "Saving all titles to MKV files",
+  "percent": 42.7,
+  "updated_at": "2026-08-19T14:30:00Z"
+}
+```
+
+It is omitted until the first report arrives, overwritten in place (at most
+every 2 seconds, plus each operation's first 100% report) as the rip runs, and
+left at its last value afterwards. It is advisory: only meaningful while
+`status` is `ripping`.
+
 ## Status Values
 
 | Status | Meaning |

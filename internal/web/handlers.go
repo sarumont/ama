@@ -124,8 +124,12 @@ type statusView struct {
 	TrackCount int
 	OCRDone    int
 	OCRTotal   int
-	Warnings   []string
-	Errors     []string
+	// ProgressOp and ProgressPercent are the rip tool's last progress
+	// report; ProgressOp is "" until one arrives.
+	ProgressOp      string
+	ProgressPercent int
+	Warnings        []string
+	Errors          []string
 }
 
 func buildStatusView(m *manifest.Manifest) statusView {
@@ -145,6 +149,10 @@ func buildStatusView(m *manifest.Manifest) statusView {
 		v.Title = joinNonEmpty(" — ", m.Identification.Artist, m.Identification.Album)
 	} else {
 		v.Title = m.Identification.Title
+	}
+	if p := m.Progress; p != nil {
+		v.ProgressOp = p.Operation
+		v.ProgressPercent = int(p.Percent)
 	}
 	for _, sub := range m.Subtitles {
 		v.OCRTotal++
