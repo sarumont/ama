@@ -1,0 +1,712 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sarumont/ama/config"
+	"github.com/sarumont/ama/internal/bluray"
+	"github.com/sarumont/ama/internal/disc"
+	"github.com/sarumont/ama/internal/identify"
+	"github.com/sarumont/ama/internal/manifest"
+	"github.com/sarumont/ama/internal/radarr"
+	"github.com/sarumont/ama/internal/subtitle"
+	"github.com/sarumont/ama/internal/testutil"
+)
+
+// This file drives ripBluRay end to end with no external tools: makemkvcon
+// replays recorded robot output from testdata/bluray/<fixture>, ffprobe,
+// ffmpeg, pgsrip and mkvmerge are fakes that write the files the real tools
+// would, and TMDB and Radarr are httptest servers.
+
+const (
+	testDevice   = "/dev/sr0"
+	ironMan3ID   = 68721
+	ironMan3Dir  = "Iron Man 3 (2013)"
+	stagingToken = "STAGING"
+)
+
+// stageRecorder notes the manifest status each time the pipeline reaches an
+// external tool, which is how the tests see status transitions: every tool
+// call happens synchronously on the pipeline goroutine, between manifest
+// writes, so exactly one manifest exists under root and its status is the
+// one the pipeline last wrote.
+type stageRecorder struct {
+	t    *testing.T
+	root string
+
+	mu     sync.Mutex
+	stages []string
+}
+
+func (r *stageRecorder) observe(stage string) {
+	m, _ := findManifest(r.t, r.root)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stages = append(r.stages, stage+":"+string(m.Status))
+}
+
+func (r *stageRecorder) list() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.stages)
+}
+
+// findManifest returns the single manifest under root. Blu-ray manifests sit
+// one level down: {root}/{id or Title (Year)}/{name}.manifest.json.
+func findManifest(t *testing.T, root string) (*manifest.Manifest, string) {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(root, "*", "*.manifest.json"))
+	if err != nil || len(paths) != 1 {
+		t.Errorf("want exactly one manifest under %s, got %v (err %v)", root, paths, err)
+		return &manifest.Manifest{}, ""
+	}
+	m, err := manifest.Read(paths[0])
+	if err != nil {
+		t.Errorf("reading %s: %v", paths[0], err)
+		return &manifest.Manifest{}, paths[0]
+	}
+	return m, paths[0]
+}
+
+// fakeMakeMKV is a bluray.CommandRunner replaying testutil fixtures. The
+// per-rip staging dir is replaced by STAGING in the lookup key, since its
+// name embeds the manifest's random ID; for an mkv run it then writes a small
+// placeholder file into the staging dir for every title the recording
+// reports, as makemkvcon would.
+type fakeMakeMKV struct {
+	fixtures *testutil.FixtureRunner
+	tempRoot string
+	stages   *stageRecorder
+}
+
+var outputFileRecord = regexp.MustCompile(`^TINFO:\d+,27,0,"(.+)"$`)
+
+func (f *fakeMakeMKV) Run(ctx context.Context, name string, onLine func([]byte) error, args ...string) error {
+	key := slices.Clone(args)
+	var staging string
+	for i, a := range key {
+		if strings.HasPrefix(a, f.tempRoot+string(filepath.Separator)) {
+			staging, key[i] = a, stagingToken
+		}
+	}
+	stage := "makemkvcon info"
+	if staging != "" {
+		stage = "makemkvcon mkv"
+	}
+	f.stages.observe(stage)
+
+	stdout, err := f.fixtures.Run(ctx, name, key...)
+	for _, line := range bytes.Split(bytes.TrimSuffix(stdout, []byte("\n")), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		if staging != "" {
+			if m := outputFileRecord.FindSubmatch(line); m != nil {
+				if err := os.MkdirAll(staging, 0o755); err != nil {
+					return err
+				}
+				if err := os.WriteFile(filepath.Join(staging, string(m[1])), []byte("placeholder mkv"), 0o644); err != nil {
+					return err
+				}
+			}
+		}
+		if lerr := onLine(line); lerr != nil {
+			return lerr
+		}
+	}
+	return err
+}
+
+// ffprobeStreams describes the main feature: video, audio, a full English
+// PGS track and a much smaller English PGS track the forced-subtitle
+// heuristic should flag.
+const ffprobeStreams = `{"streams": [
+  {"index": 0, "codec_name": "h264", "codec_type": "video"},
+  {"index": 1, "codec_name": "truehd", "codec_type": "audio", "tags": {"language": "eng"}},
+  {"index": 2, "codec_name": "hdmv_pgs_subtitle", "codec_type": "subtitle", "tags": {"language": "eng", "NUMBER_OF_BYTES": "30000000"}},
+  {"index": 3, "codec_name": "hdmv_pgs_subtitle", "codec_type": "subtitle", "tags": {"language": "eng", "NUMBER_OF_BYTES": "400000"}}
+]}`
+
+// fakeSubtitleTools is a subtitle.CommandRunner standing in for ffprobe,
+// ffmpeg, pgsrip and mkvmerge, writing whichever output file the real tool
+// would.
+type fakeSubtitleTools struct {
+	stages *stageRecorder
+}
+
+func (f *fakeSubtitleTools) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	f.stages.observe(name)
+	last := args[len(args)-1]
+	switch name {
+	case "ffprobe":
+		return []byte(ffprobeStreams), nil
+	case "ffmpeg":
+		return nil, os.WriteFile(last, []byte("sup"), 0o644)
+	case "pgsrip":
+		srt := strings.TrimSuffix(last, ".sup") + ".srt"
+		return nil, os.WriteFile(srt, []byte("1\n00:00:01,000 --> 00:00:02,000\nHello\n"), 0o644)
+	case "mkvmerge":
+		i := slices.Index(args, "-o")
+		return nil, os.WriteFile(args[i+1], []byte("processed mkv"), 0o644)
+	}
+	return nil, fmt.Errorf("fakeSubtitleTools: unexpected tool %s", name)
+}
+
+// newTMDBServer answers /search/movie with two candidates, Iron Man 3 an
+// exact match for the disc label, or 503 for every request when down.
+func newTMDBServer(t *testing.T, down bool, calls *atomic.Int32) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if down {
+			http.Error(w, `{"status_code": 0, "status_message": "down"}`, http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path != "/search/movie" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"total_pages": 1, "results": [
+			{"id": %d, "title": "Iron Man 3", "release_date": "2013-04-18", "popularity": 50},
+			{"id": 1726, "title": "Iron Man", "release_date": "2008-04-30", "popularity": 40}
+		]}`, ironMan3ID)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// radarrServer fakes the three Radarr endpoints notifyRadarr hits, noting the
+// manifest status when the add arrives, the lookup term (which carries the
+// TMDB ID being added) and the import scan path.
+type radarrServer struct {
+	*httptest.Server
+	mu         sync.Mutex
+	calls      []string
+	lookupTerm string
+	scanPath   string
+}
+
+func newRadarrServer(t *testing.T, failAdd bool, stages *stageRecorder) *radarrServer {
+	s := &radarrServer{}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.calls = append(s.calls, r.Method+" "+r.URL.Path)
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v3/movie/lookup":
+			s.lookupTerm = r.URL.Query().Get("term")
+			_, _ = fmt.Fprintf(w, `[{"tmdbId": %d, "title": "Iron Man 3"}]`, ironMan3ID)
+		case "POST /api/v3/movie":
+			stages.observe("radarr add")
+			if failAdd {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id": 7}`))
+		case "POST /api/v3/command":
+			var cmd struct {
+				Path string `json:"path"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&cmd)
+			s.scanPath = cmd.Path
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id": 1}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func (s *radarrServer) list() (calls []string, lookupTerm, scanPath string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.calls), s.lookupTerm, s.scanPath
+}
+
+// nonFatalTB turns FixtureRunner's Fatalf into Errorf. The fake makemkvcon
+// runs on the pipeline goroutine, where FailNow is not allowed; with this a
+// missing fixture surfaces as a test error plus a runner error the pipeline
+// records, instead of a Goexit that buries the cause.
+type nonFatalTB struct{ testing.TB }
+
+func (n nonFatalTB) Fatalf(format string, args ...any) {
+	n.Helper()
+	n.Errorf(format, args...)
+}
+
+// writeBDMV creates a disc root whose BDMV/META/DL names title, or a bare
+// BDMV directory with no metadata when title is empty.
+func writeBDMV(t *testing.T, title string) string {
+	t.Helper()
+	root := t.TempDir()
+	dl := filepath.Join(root, "BDMV", "META", "DL")
+	if title == "" {
+		dl = filepath.Join(root, "BDMV")
+	}
+	if err := os.MkdirAll(dl, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if title == "" {
+		return root
+	}
+	xml := `<?xml version="1.0" encoding="UTF-8"?>
+<disclib xmlns="urn:BDA:bdmv;disclib" xmlns:di="urn:BDA:bdmv;discinfo">
+  <di:discinfo>
+    <di:title><di:name>` + title + `</di:name></di:title>
+    <di:language>eng</di:language>
+  </di:discinfo>
+</disclib>`
+	if err := os.WriteFile(filepath.Join(dl, "bdmt_eng.xml"), []byte(xml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// confirmation is what a user submits from the web UI's confirm page.
+type confirmation struct {
+	title  string
+	year   int
+	tmdbID int // 0 for a manual title with no TMDB match
+}
+
+// confirmViaManifest waits for the pipeline to ask for confirmation, then
+// applies c the way web's confirm handler does: by writing the manifest.
+func confirmViaManifest(t *testing.T, ctx context.Context, root string, c confirmation) {
+	t.Helper()
+	for {
+		paths, _ := filepath.Glob(filepath.Join(root, "*", "*.manifest.json"))
+		if len(paths) == 1 {
+			if m, err := manifest.Read(paths[0]); err == nil && m.Status == manifest.StatusPendingConfirmation {
+				err := manifest.Update(paths[0], func(mm *manifest.Manifest) error {
+					mm.Identification.Title = c.title
+					mm.Identification.Year = c.year
+					if c.tmdbID != 0 {
+						id := c.tmdbID
+						mm.Identification.TMDBID = &id
+					}
+					mm.Identification.Confirmed = true
+					now := time.Now().UTC()
+					mm.Identification.ConfirmedAt = &now
+					mm.Identification.ConfirmedBy = "user"
+					mm.Status = manifest.StatusRipping
+					return nil
+				})
+				if err != nil {
+					t.Fatalf("confirming: %v", err)
+				}
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for pending_confirmation")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+type wantTrack struct {
+	role  manifest.Role
+	index int
+	file  string
+}
+
+// Stage lists shared by several cases. Status stays pending_ocr from OCR
+// until finish: notifyRadarr runs without a status of its own.
+var (
+	stagesFullRip = []string{
+		"makemkvcon info:ripping",
+		"makemkvcon mkv:ripping",
+		"ffprobe:analyzing",
+		"ffmpeg:pending_ocr",
+		"pgsrip:pending_ocr",
+		"ffmpeg:pending_ocr",
+		"pgsrip:pending_ocr",
+		"mkvmerge:pending_ocr",
+		"radarr add:pending_ocr",
+	}
+	stagesFullRipNoRadarr = stagesFullRip[:len(stagesFullRip)-1]
+
+	tracksStandard = []wantTrack{
+		{manifest.RoleFeature, 0, ironMan3Dir + ".mkv"},
+		{manifest.RoleExtra, 1, filepath.Join("extras", ironMan3Dir+"_t01.mkv")},
+	}
+
+	radarrAddAndScan = []string{"GET /api/v3/movie/lookup", "POST /api/v3/movie", "POST /api/v3/command"}
+
+	ironMan3 = &confirmation{title: "Iron Man 3", year: 2013, tmdbID: ironMan3ID}
+)
+
+func TestRipBluRayPipeline(t *testing.T) {
+	autoConfirm := 0.9
+
+	tests := []struct {
+		name      string
+		fixture   string
+		discTitle string // BDMV META/DL title; "" for a disc with none
+		tmdbDown  bool
+		threshold *float64
+		confirm   *confirmation // nil: expect auto-confirmation
+		failAdd   bool
+
+		wantStatus    manifest.Status
+		wantStages    []string
+		wantTracks    []wantTrack
+		wantWarnings  []string // substrings, in order
+		wantErrors    []string // substrings, in order
+		wantDir       string   // output dir under root
+		wantTMDB      bool     // whether TMDB was queried at all
+		wantRadarr    []string
+		wantArr       *manifest.Arr // Added/ImportTriggered only
+		wantProcessed bool
+		wantStaging   bool // staging dir still present afterwards
+	}{
+		{
+			name:          "auto-confirm",
+			fixture:       "standard",
+			discTitle:     "Iron Man 3",
+			threshold:     &autoConfirm,
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
+			name:          "pending then confirmed via manifest write",
+			fixture:       "standard",
+			discTitle:     "Iron Man 3",
+			confirm:       ironMan3,
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
+			// Every ReadDiscInfo failure wraps bluray.ErrNoMetadata today, so a
+			// missing or unreadable META/DL is a warning; the recordError
+			// branch beside it is unreachable.
+			name:          "BDMV read error (no META/DL)",
+			fixture:       "standard",
+			confirm:       ironMan3,
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantWarnings:  []string{"no BDMV metadata found"},
+			wantDir:       ironMan3Dir,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
+			name:          "TMDB down",
+			fixture:       "standard",
+			discTitle:     "Iron Man 3",
+			tmdbDown:      true,
+			threshold:     &autoConfirm,
+			confirm:       ironMan3,
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantWarnings:  []string{"tmdb search failed"},
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
+			// Current behaviour, not the goal: MSG:5036 reporting one failed
+			// title fails the whole rip (#96), and the staging dir is left
+			// behind (#95). Flip wantStatus/wantStaging when those land.
+			name:        "partial rip",
+			fixture:     "partial",
+			discTitle:   "Iron Man 3",
+			threshold:   &autoConfirm,
+			wantStatus:  manifest.StatusError,
+			wantStages:  []string{"makemkvcon info:ripping", "makemkvcon mkv:ripping"},
+			wantErrors:  []string{"ripping: makemkvcon: 1 titles saved, 1 failed"},
+			wantDir:     ironMan3Dir,
+			wantTMDB:    true,
+			wantStaging: true,
+		},
+		{
+			name:         "no feature (nothing ripped)",
+			fixture:      "empty",
+			discTitle:    "Iron Man 3",
+			threshold:    &autoConfirm,
+			wantStatus:   manifest.StatusComplete,
+			wantStages:   []string{"makemkvcon info:ripping", "makemkvcon mkv:ripping", "radarr add:analyzing"},
+			wantWarnings: []string{"no main feature was ripped; skipping subtitle analysis"},
+			wantDir:      ironMan3Dir,
+			wantTMDB:     true,
+			wantRadarr:   radarrAddAndScan,
+			wantArr:      &manifest.Arr{Added: true, ImportTriggered: true},
+		},
+		{
+			name:          "Radarr add failure",
+			fixture:       "standard",
+			discTitle:     "Iron Man 3",
+			threshold:     &autoConfirm,
+			failAdd:       true,
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantWarnings:  []string{"radarr add movie failed"},
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    []string{"GET /api/v3/movie/lookup", "POST /api/v3/movie"},
+			wantProcessed: true,
+		},
+		{
+			name:       "manual title skips Radarr",
+			fixture:    "standard",
+			discTitle:  "Iron Man 3",
+			confirm:    &confirmation{title: "My Home Movie"},
+			wantStatus: manifest.StatusComplete,
+			wantStages: stagesFullRipNoRadarr,
+			wantTracks: []wantTrack{
+				{manifest.RoleFeature, 0, "My Home Movie.mkv"},
+				{manifest.RoleExtra, 1, filepath.Join("extras", "My Home Movie_t01.mkv")},
+			},
+			wantDir:       "My Home Movie",
+			wantTMDB:      true,
+			wantProcessed: true,
+		},
+		{
+			// Source titles 0, 2 (menu loops) and 4 (short commentary) fall
+			// under --minlength=60, so the rip's 0 and 1 are source 1 and 3.
+			name:       "--minlength renumbering",
+			fixture:    "renumbered",
+			discTitle:  "Iron Man 3",
+			threshold:  &autoConfirm,
+			wantStatus: manifest.StatusComplete,
+			wantStages: stagesFullRip,
+			wantTracks: []wantTrack{
+				{manifest.RoleFeature, 1, ironMan3Dir + ".mkv"},
+				{manifest.RoleExtra, 3, filepath.Join("extras", ironMan3Dir+"_t03.mkv")},
+			},
+			wantWarnings:  []string{`title 4 classified as "commentary" but makemkv.min_track_duration kept it from being ripped`},
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			movies, temp := t.TempDir(), t.TempDir()
+			stages := &stageRecorder{t: t, root: movies}
+			var tmdbCalls atomic.Int32
+			tmdbSrv := newTMDBServer(t, tt.tmdbDown, &tmdbCalls)
+			radarrSrv := newRadarrServer(t, tt.failAdd, stages)
+
+			cfg := config.Default()
+			cfg.Output.Movies, cfg.Output.Temp = movies, temp
+			cfg.TMDB.AutoConfirmThreshold = tt.threshold
+			cfg.Disc.EjectOnComplete = false
+			cfg.Radarr = config.Arr{Enabled: true, URL: radarrSrv.URL, APIKey: "key", QualityProfileID: 1}
+
+			log := newTestLogger()
+			tools := &fakeSubtitleTools{stages: stages}
+			d := &daemon{
+				cfg: cfg,
+				log: log,
+				bluray: &bluray.Client{
+					Runner: &fakeMakeMKV{
+						fixtures: testutil.NewFixtureRunner(nonFatalTB{t}, filepath.Join("testdata", "bluray", tt.fixture)),
+						tempRoot: temp,
+						stages:   stages,
+					},
+					MinLengthSeconds: cfg.MakeMKV.MinTrackDuration,
+					Log:              log,
+				},
+				tmdb:             identify.New("token", tmdbSrv.Client(), tmdbSrv.URL),
+				subtitleAnalyzer: &subtitle.Analyzer{Runner: tools, Log: log},
+				subtitleConverter: &subtitle.Converter{
+					Runner:    tools,
+					TempDir:   temp,
+					Languages: cfg.Subtitle.OCRLanguages,
+					Log:       log,
+				},
+				subtitleMuxer: &subtitle.Muxer{Runner: tools, Log: log},
+				radarr:        radarr.NewRadarr(cfg.Radarr, radarrSrv.Client()),
+			}
+
+			mounted := disc.MountedDisc{Kind: disc.KindBluRay, Root: writeBDMV(t, tt.discTitle)}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				d.ripBluRay(ctx, testDevice, mounted)
+			}()
+			// Registered after the TempDirs, so it runs before their removal:
+			// a test that fails early still stops the pipeline first.
+			t.Cleanup(func() { cancel(); <-done })
+			if tt.confirm != nil {
+				confirmViaManifest(t, ctx, movies, *tt.confirm)
+			}
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("ripBluRay did not return")
+			}
+
+			m, path := findManifest(t, movies)
+			dir := filepath.Join(movies, tt.wantDir)
+			if got := filepath.Dir(path); got != dir {
+				t.Errorf("manifest dir = %q, want %q", got, dir)
+			}
+			if m.Status != tt.wantStatus {
+				t.Errorf("status = %q, want %q", m.Status, tt.wantStatus)
+			}
+			if got := stages.list(); !slices.Equal(got, tt.wantStages) {
+				t.Errorf("stages:\n got  %q\n want %q", got, tt.wantStages)
+			}
+			checkMessages(t, "warnings", m.Warnings, tt.wantWarnings)
+			checkMessages(t, "errors", m.Errors, tt.wantErrors)
+
+			if got := tmdbCalls.Load() > 0; got != tt.wantTMDB {
+				t.Errorf("TMDB queried = %v, want %v", got, tt.wantTMDB)
+			}
+			wantConfirmedBy := "auto"
+			if tt.confirm != nil {
+				wantConfirmedBy = "user"
+			}
+			if m.Identification.ConfirmedBy != wantConfirmedBy {
+				t.Errorf("confirmed_by = %q, want %q", m.Identification.ConfirmedBy, wantConfirmedBy)
+			}
+
+			if len(m.Tracks) != len(tt.wantTracks) {
+				t.Fatalf("tracks = %+v, want %d", m.Tracks, len(tt.wantTracks))
+			}
+			for i, want := range tt.wantTracks {
+				got := m.Tracks[i]
+				if got.Role != want.role || got.MakeMKVIndex == nil || *got.MakeMKVIndex != want.index || got.OutputFile != want.file {
+					idx := -1
+					if got.MakeMKVIndex != nil {
+						idx = *got.MakeMKVIndex
+					}
+					t.Errorf("track %d = {%s %d %q}, want {%s %d %q}", i, got.Role, idx, got.OutputFile, want.role, want.index, want.file)
+				}
+				if _, err := os.Stat(filepath.Join(dir, want.file)); err != nil {
+					t.Errorf("track %d output missing: %v", i, err)
+				}
+			}
+			if len(tt.wantTracks) > 0 {
+				if m.Output.MainFeature != tt.wantTracks[0].file {
+					t.Errorf("main_feature = %q, want %q", m.Output.MainFeature, tt.wantTracks[0].file)
+				}
+				if m.Output.Path != dir+string(filepath.Separator) {
+					t.Errorf("output.path = %q, want %q", m.Output.Path, dir+string(filepath.Separator))
+				}
+			}
+
+			checkSubtitles(t, m, dir, tt.wantProcessed)
+
+			calls, lookupTerm, scanPath := radarrSrv.list()
+			if !slices.Equal(calls, tt.wantRadarr) {
+				t.Errorf("radarr calls = %q, want %q", calls, tt.wantRadarr)
+			}
+			// Every case that reaches Radarr confirms Iron Man 3.
+			if want := fmt.Sprintf("tmdb:%d", ironMan3ID); len(calls) > 0 && lookupTerm != want {
+				t.Errorf("radarr lookup term = %q, want %q", lookupTerm, want)
+			}
+			if slices.Contains(calls, "POST /api/v3/command") && scanPath != dir {
+				t.Errorf("radarr scan path = %q, want %q", scanPath, dir)
+			}
+			switch {
+			case tt.wantArr == nil && m.Radarr != nil:
+				t.Errorf("radarr = %+v, want none recorded", m.Radarr)
+			case tt.wantArr != nil && m.Radarr == nil:
+				t.Error("radarr status not recorded")
+			case tt.wantArr != nil && (m.Radarr.Added != tt.wantArr.Added || m.Radarr.ImportTriggered != tt.wantArr.ImportTriggered):
+				t.Errorf("radarr = {added %v, import %v}, want {added %v, import %v}",
+					m.Radarr.Added, m.Radarr.ImportTriggered, tt.wantArr.Added, tt.wantArr.ImportTriggered)
+			}
+
+			_, err := os.Stat(filepath.Join(temp, m.ID))
+			if gotStaging := err == nil; gotStaging != tt.wantStaging {
+				t.Errorf("staging dir present = %v, want %v", gotStaging, tt.wantStaging)
+			}
+		})
+	}
+}
+
+// checkMessages asserts got holds exactly one entry per want, each containing
+// the matching substring.
+func checkMessages(t *testing.T, kind string, got, want []string) {
+	t.Helper()
+	ok := len(got) == len(want)
+	for i := 0; ok && i < len(want); i++ {
+		ok = strings.Contains(got[i], want[i])
+	}
+	if !ok {
+		t.Errorf("%s = %q, want entries containing %q", kind, got, want)
+	}
+}
+
+// checkSubtitles asserts the feature's two PGS streams were analysed, the
+// smaller one flagged forced, both OCRed, and the processed MKV and sidecar
+// written beside the feature — or, when wantProcessed is false, that
+// subtitle processing never ran.
+func checkSubtitles(t *testing.T, m *manifest.Manifest, dir string, wantProcessed bool) {
+	t.Helper()
+	if !wantProcessed {
+		if len(m.Subtitles) != 0 || m.Output.ProcessedFeature != "" {
+			t.Errorf("subtitles = %+v, processed_feature = %q; want no subtitle processing", m.Subtitles, m.Output.ProcessedFeature)
+		}
+		return
+	}
+	wantProcessedName := strings.TrimSuffix(m.Output.MainFeature, ".mkv") + subtitle.ProcessedSuffix
+	if m.Output.ProcessedFeature != wantProcessedName {
+		t.Errorf("processed_feature = %q, want %q", m.Output.ProcessedFeature, wantProcessedName)
+	}
+	if _, err := os.Stat(filepath.Join(dir, wantProcessedName)); err != nil {
+		t.Errorf("processed feature missing: %v", err)
+	}
+	if _, err := os.Stat(subtitle.SidecarPath(filepath.Join(dir, m.Output.MainFeature))); err != nil {
+		t.Errorf("subtitle sidecar missing: %v", err)
+	}
+
+	type sub struct {
+		Index             int
+		Forced, Converted bool
+	}
+	var got []sub
+	for _, s := range m.Subtitles {
+		got = append(got, sub{s.StreamIndex, s.ForcedCandidate, s.Converted})
+	}
+	want := []sub{{2, false, true}, {3, true, true}}
+	if !slices.Equal(got, want) {
+		t.Errorf("subtitles = %+v, want %+v", got, want)
+	}
+}

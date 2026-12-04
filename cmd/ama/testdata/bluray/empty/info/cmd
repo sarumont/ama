@@ -1,0 +1,6 @@
+# Hand-constructed from internal/bluray/testdata/info_multi_title.txt (no titles).
+makemkvcon
+-r
+--cache=1024
+info
+dev:/dev/sr0
