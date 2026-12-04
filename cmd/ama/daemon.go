@@ -179,6 +179,11 @@ func (d *daemon) checkTools(ctx context.Context) error {
 		probe(d.subtitleMuxer.CheckTools),
 	)
 	cdErr := probe(d.cd.CheckTools)
+	// Shutting down mid-probe fails every probe; that is not a missing tool.
+	// run sees the same cancelled ctx and exits promptly.
+	if ctx.Err() != nil {
+		return nil
+	}
 
 	d.disabled = map[disc.DiscKind]error{}
 	var banner []string

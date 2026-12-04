@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -101,7 +103,25 @@ func TestCheckToolsDisablesKindWithMissingTool(t *testing.T) {
 			if reason == nil || !strings.Contains(reason.Error(), tt.missing) {
 				t.Errorf("disabled[%v] = %v, want a reason naming %s", tt.disabled, reason, tt.missing)
 			}
+
+			rec := httptest.NewRecorder()
+			d.web.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/history", nil))
+			if body := rec.Body.String(); !strings.Contains(body, "ripping disabled") || !strings.Contains(body, tt.missing) {
+				t.Errorf("web UI shows no banner naming %s", tt.missing)
+			}
 		})
+	}
+}
+
+func TestCheckToolsCancelledDisablesNothing(t *testing.T) {
+	d := toolDaemon(t, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := d.checkTools(ctx); err != nil {
+		t.Fatalf("checkTools() = %v, want nil", err)
+	}
+	if len(d.disabled) != 0 {
+		t.Errorf("disabled = %v, want none after a cancelled startup", d.disabled)
 	}
 }
 

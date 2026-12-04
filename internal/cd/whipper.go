@@ -415,7 +415,7 @@ func (c *Client) CheckTools(ctx context.Context) error {
 		return nil
 	}
 	if errors.Is(err, exec.ErrNotFound) {
-		return fmt.Errorf("%w: %v", ErrNotInstalled, err)
+		return ErrNotInstalled
 	}
 	return fmt.Errorf("cd: %s not runnable: %w", c.binary(), err)
 }

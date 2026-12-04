@@ -226,7 +226,7 @@ func (c *Client) CheckTools(ctx context.Context) error {
 	case err == nil, errors.As(err, &exited):
 		return nil
 	case errors.Is(err, exec.ErrNotFound):
-		return fmt.Errorf("%w: %v", ErrNotInstalled, err)
+		return ErrNotInstalled
 	default:
 		return fmt.Errorf("%s not runnable: %w", binary, err)
 	}
