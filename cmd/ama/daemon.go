@@ -133,9 +133,9 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	return d, nil
 }
 
-// toolProbeTimeout bounds checkTools' external tool probes, so a tool that
-// hangs on --version cannot stall startup indefinitely.
-const toolProbeTimeout = 30 * time.Second
+// toolProbeTimeout bounds each of checkTools' external tool probes, so a
+// tool that hangs on --version cannot stall startup indefinitely.
+const toolProbeTimeout = 15 * time.Second
 
 // checkTools validates everything that can be checked once at startup
 // instead of failing mid-rip. Config errors are fatal: the MakeMKV license
@@ -160,20 +160,25 @@ func (d *daemon) checkTools(ctx context.Context) error {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, toolProbeTimeout)
-	defer cancel()
+	// Each probe gets its own deadline, so one slow tool cannot starve the
+	// probes after it and wrongly disable a disc kind.
+	probe := func(check func(context.Context) error) error {
+		ctx, cancel := context.WithTimeout(ctx, toolProbeTimeout)
+		defer cancel()
+		return check(ctx)
+	}
 
-	makemkvErr := d.bluray.CheckTools(ctx)
+	makemkvErr := probe(d.bluray.CheckTools)
 	if errors.Is(makemkvErr, bluray.ErrNotInstalled) {
 		makemkvErr = fmt.Errorf("%w (in the container image, set AMA_MAKEMKV_ACCEPT_EULA=yes after reading the MakeMKV EULA)", makemkvErr)
 	}
 	blurayErr := errors.Join(
 		makemkvErr,
-		d.subtitleAnalyzer.CheckTools(ctx),
+		probe(d.subtitleAnalyzer.CheckTools),
 		d.subtitleConverter.CheckTools(),
-		d.subtitleMuxer.CheckTools(ctx),
+		probe(d.subtitleMuxer.CheckTools),
 	)
-	cdErr := d.cd.CheckTools(ctx)
+	cdErr := probe(d.cd.CheckTools)
 
 	d.disabled = map[disc.DiscKind]error{}
 	var banner []string

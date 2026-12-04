@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -616,25 +617,30 @@ func TestWriteLicenseKeyTo(t *testing.T) {
 	}
 }
 
+// probeExit is a non-zero process exit, as *exec.ExitError reports one.
+type probeExit struct{}
+
+func (probeExit) Error() string { return "exit status 1" }
+func (probeExit) ExitCode() int { return 1 }
+
 func TestCheckTools(t *testing.T) {
 	tests := []struct {
-		name    string
-		err     error
-		wantErr bool
+		name         string
+		err          error
+		wantErr      bool
+		notInstalled bool
 	}{
 		{name: "present", err: nil},
-		{name: "present, non-zero exit", err: &CommandError{Name: DefaultBinary, Err: errors.New("exit status 1")}},
-		{name: "missing", err: &CommandError{Name: DefaultBinary, Err: &exec.Error{Name: DefaultBinary, Err: exec.ErrNotFound}}, wantErr: true},
+		{name: "present, non-zero exit", err: &CommandError{Name: DefaultBinary, Err: probeExit{}}},
+		{name: "missing", err: &CommandError{Name: DefaultBinary, Err: &exec.Error{Name: DefaultBinary, Err: exec.ErrNotFound}}, wantErr: true, notInstalled: true},
+		{name: "not runnable", err: fmt.Errorf("%w: signal: killed", context.DeadlineExceeded), wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			runner := &fakeRunner{err: tt.err}
 			err := (&Client{Runner: runner}).CheckTools(context.Background())
-			if tt.wantErr != errors.Is(err, ErrNotInstalled) {
-				t.Errorf("CheckTools() = %v, want ErrNotInstalled: %v", err, tt.wantErr)
-			}
-			if !tt.wantErr && err != nil {
-				t.Errorf("CheckTools() = %v, want nil", err)
+			if (err != nil) != tt.wantErr || errors.Is(err, ErrNotInstalled) != tt.notInstalled {
+				t.Errorf("CheckTools() = %v, want error %v (ErrNotInstalled %v)", err, tt.wantErr, tt.notInstalled)
 			}
 			if runner.name != DefaultBinary {
 				t.Errorf("probed %q, want %q", runner.name, DefaultBinary)

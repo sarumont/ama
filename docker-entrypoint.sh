@@ -26,8 +26,8 @@ chown -R ama:ama /home/ama /config
 
 # MakeMKV EULA gate (#64). The image ships makemkvcon off PATH; it is
 # only made available once the user has accepted the EULA. Without it the
-# daemon still runs (CD ripping works); Blu-ray rips fail with makemkvcon
-# not found.
+# daemon still runs (CD ripping works); it detects the missing makemkvcon at
+# startup, disables Blu-ray (log + web UI banner), and rejects Blu-ray discs.
 if [ -x /opt/makemkv/bin/makemkvcon ]; then
     if [ "${AMA_MAKEMKV_ACCEPT_EULA:-no}" = "yes" ]; then
         PATH="/opt/makemkv/bin:$PATH"
