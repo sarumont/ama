@@ -69,6 +69,15 @@ type Server struct {
 	http  *http.Server
 	ready chan struct{}
 	addr  string
+	// toolWarnings are shown as a banner on every page; see SetToolWarnings.
+	toolWarnings []string
+}
+
+// SetToolWarnings sets the messages the layout shows as a banner on every
+// page, e.g. "Blu-ray ripping disabled: makemkvcon not found". It must be
+// called before Start: it is not synchronized with request handling.
+func (s *Server) SetToolWarnings(warnings []string) {
+	s.toolWarnings = warnings
 }
 
 // New builds a server from opts. Templates are parsed here rather than on first
@@ -82,22 +91,24 @@ func New(opts Options) (*Server, error) {
 		logger = slog.Default()
 	}
 
-	pages, err := loadTemplates(templateFS)
-	if err != nil {
-		return nil, fmt.Errorf("web: parsing templates: %w", err)
-	}
-
 	disc := opts.DiscMu
 	if disc == nil {
 		disc = new(sync.Mutex)
 	}
+
 	s := &Server{
 		cfg:   opts.Config,
 		log:   logger,
 		disc:  disc,
-		pages: pages,
 		ready: make(chan struct{}),
 	}
+	pages, err := loadTemplates(templateFS, template.FuncMap{
+		"toolWarnings": func() []string { return s.toolWarnings },
+	})
+	if err != nil {
+		return nil, fmt.Errorf("web: parsing templates: %w", err)
+	}
+	s.pages = pages
 	s.mux = s.routes()
 	s.http = &http.Server{
 		Handler:           s.logRequests(s.mux),
@@ -113,9 +124,10 @@ func New(opts Options) (*Server, error) {
 // other templates/*.html file into its own clone of that base, keyed by
 // filename. Each page therefore gets its own independent "title"/"content"
 // definitions rather than sharing one *template.Template — see the comment
-// atop layout.html for why that isolation matters.
-func loadTemplates(fsys embed.FS) (map[string]*template.Template, error) {
-	base, err := template.New("layout.html").ParseFS(fsys, "templates/layout.html")
+// atop layout.html for why that isolation matters. funcs is available to
+// every template.
+func loadTemplates(fsys embed.FS, funcs template.FuncMap) (map[string]*template.Template, error) {
+	base, err := template.New("layout.html").Funcs(funcs).ParseFS(fsys, "templates/layout.html")
 	if err != nil {
 		return nil, fmt.Errorf("parsing layout.html: %w", err)
 	}

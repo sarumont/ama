@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +71,11 @@ type daemon struct {
 	// still validated the same way as config.Radarr, so the config surface
 	// stays ready for when that work lands.
 	radarr *radarr.Radarr
+
+	// disabled maps a disc kind whose tooling checkTools found missing to
+	// why; handleDisc rejects such discs instead of ripping them. Written
+	// once by checkTools before run starts, read-only afterwards.
+	disabled map[disc.DiscKind]error
 }
 
 // newDaemon constructs every client from cfg but starts nothing — Start
@@ -126,15 +133,23 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	return d, nil
 }
 
+// toolProbeTimeout bounds checkTools' external tool probes, so a tool that
+// hangs on --version cannot stall startup indefinitely.
+const toolProbeTimeout = 30 * time.Second
+
 // checkTools validates everything that can be checked once at startup
-// instead of failing mid-rip: the MakeMKV license key is written to its
-// settings file (only if configured — a CD-only deployment never needs
-// one), the configured OCR languages are all bundled in the image, and the
-// mkvmerge binary CheckTools needs is present and new enough. A missing
-// makemkvcon/whipper/ffmpeg/pgsrip binary is deliberately NOT checked here:
-// none of bluray.Client, cd.Client or subtitle.Converter expose a
-// tool-presence check, so those surface as a normal pipeline error on the
-// first disc that needs them instead.
+// instead of failing mid-rip. Config errors are fatal: the MakeMKV license
+// key is written to its settings file (only if configured — a CD-only
+// deployment never needs one) and the configured OCR languages must all be
+// bundled in the image. Missing external tools are not: each disc kind whose
+// tooling is unusable is disabled (see d.disabled), logged once, and shown
+// as a web UI banner, so e.g. a CD-only deployment without makemkvcon keeps
+// working.
+//
+// Blu-ray needs makemkvcon (off PATH in the image until the MakeMKV EULA is
+// accepted, see docker-entrypoint.sh) plus the subtitle tools ffprobe,
+// ffmpeg, pgsrip and mkvmerge; CD needs whipper. An expired MakeMKV key or
+// evaluation is not detected here.
 func (d *daemon) checkTools(ctx context.Context) error {
 	if d.cfg.MakeMKV.Key != "" {
 		if err := bluray.WriteLicenseKey(d.cfg.MakeMKV.Key); err != nil {
@@ -144,13 +159,52 @@ func (d *daemon) checkTools(ctx context.Context) error {
 	if err := subtitle.ValidateLanguages(d.cfg.Subtitle.OCRLanguages, nil); err != nil {
 		return err
 	}
-	if err := d.subtitleConverter.CheckTools(); err != nil {
-		return err
+
+	ctx, cancel := context.WithTimeout(ctx, toolProbeTimeout)
+	defer cancel()
+
+	makemkvErr := d.bluray.CheckTools(ctx)
+	if errors.Is(makemkvErr, bluray.ErrNotInstalled) {
+		makemkvErr = fmt.Errorf("%w (in the container image, set AMA_MAKEMKV_ACCEPT_EULA=yes after reading the MakeMKV EULA)", makemkvErr)
 	}
-	if err := d.subtitleMuxer.CheckTools(ctx); err != nil {
-		return err
+	blurayErr := errors.Join(
+		makemkvErr,
+		d.subtitleAnalyzer.CheckTools(ctx),
+		d.subtitleConverter.CheckTools(),
+		d.subtitleMuxer.CheckTools(ctx),
+	)
+	cdErr := d.cd.CheckTools(ctx)
+
+	d.disabled = map[disc.DiscKind]error{}
+	var banner []string
+	for _, k := range []struct {
+		kind disc.DiscKind
+		err  error
+	}{{disc.KindBluRay, blurayErr}, {disc.KindCD, cdErr}} {
+		if k.err == nil {
+			continue
+		}
+		// errors.Join separates with newlines; keep it to one log line.
+		reason := errors.New(strings.ReplaceAll(k.err.Error(), "\n", "; "))
+		d.disabled[k.kind] = reason
+		msg := fmt.Sprintf("%s ripping disabled: %v", kindName(k.kind), reason)
+		d.log.Warn(msg)
+		banner = append(banner, msg)
 	}
+	d.web.SetToolWarnings(banner)
 	return nil
+}
+
+// kindName is how a disc kind is named in user-facing messages.
+func kindName(k disc.DiscKind) string {
+	switch k {
+	case disc.KindBluRay:
+		return "Blu-ray"
+	case disc.KindCD:
+		return "CD"
+	default:
+		return k.String()
+	}
 }
 
 // run starts the web server, the disc detector, and the rip pipeline, and
@@ -256,6 +310,11 @@ func (d *daemon) handleDisc(ctx context.Context, device string) {
 		}
 	}()
 
+	if reason := d.disabled[mounted.Kind]; reason != nil {
+		d.rejectDisabled(ctx, device, mounted.Kind, reason)
+		return
+	}
+
 	switch mounted.Kind {
 	case disc.KindBluRay:
 		d.ripBluRay(ctx, device, mounted)
@@ -268,6 +327,24 @@ func (d *daemon) handleDisc(ctx context.Context, device string) {
 		d.log.Warn("disc is not a Blu-ray, DVD, or CD; skipping", "device", device)
 		d.ejectIfConfigured(ctx, device)
 	}
+}
+
+// rejectDisabled records a manifest error naming the missing tooling for a
+// disc whose kind checkTools disabled, then ejects it, instead of letting the
+// rip fail with a generic tool error partway through.
+func (d *daemon) rejectDisabled(ctx context.Context, device string, kind disc.DiscKind, reason error) {
+	discType, root := manifest.DiscTypeBluRay, d.cfg.Output.Movies
+	if kind == disc.KindCD {
+		discType, root = manifest.DiscTypeCD, d.cfg.Output.Music
+	}
+	m := manifest.New(discType, device)
+	path := manifest.Path(root, m)
+	if err := manifest.Write(path, m); err != nil {
+		d.log.Error("writing initial manifest", "device", device, "err", err)
+	} else {
+		recordError(path, d.log, kindName(kind)+" ripping disabled at startup", reason)
+	}
+	d.ejectIfConfigured(ctx, device)
 }
 
 func (d *daemon) ejectIfConfigured(ctx context.Context, device string) {

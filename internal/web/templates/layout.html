@@ -52,6 +52,7 @@
       </nav>
     </header>
     <main>
+      {{with toolWarnings}}<div class="tool-banner" role="alert"><ul class="errors">{{range .}}<li class="error">{{.}}</li>{{end}}</ul></div>{{end}}
       {{block "content" .}}{{end}}
     </main>
   </body>
