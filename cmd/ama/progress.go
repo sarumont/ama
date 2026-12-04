@@ -28,11 +28,13 @@ func newProgressRecorder(path string, log *slog.Logger) *progressRecorder {
 }
 
 // record stores operation and percent (0–100) in the manifest, unless the
-// previous write was less than progressInterval ago. A failed write is
-// logged, not returned: progress is advisory and must never fail a rip.
+// previous write was less than progressInterval ago. A 100% report is always
+// written, so a finished operation never sits at a stale 98% while the
+// pipeline moves on. A failed write is logged, not returned: progress is
+// advisory and must never fail a rip.
 func (r *progressRecorder) record(operation string, percent float64) {
 	now := r.now()
-	if !r.last.IsZero() && now.Sub(r.last) < progressInterval {
+	if percent < 100 && !r.last.IsZero() && now.Sub(r.last) < progressInterval {
 		return
 	}
 	r.last = now

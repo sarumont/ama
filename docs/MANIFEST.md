@@ -148,7 +148,7 @@ top-level `progress` object, shared by Blu-ray and CD manifests:
 ```
 
 It is omitted until the first report arrives, overwritten in place (at most
-every 2 seconds) as the rip runs, and left at its last value afterwards. It is
+every 2 seconds, plus every 100% report) as the rip runs, and left at its last value afterwards. It is
 advisory: only meaningful while `status` is `ripping`.
 
 ## Status Values
