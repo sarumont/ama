@@ -1,0 +1,4 @@
+MSG:1005,0,1,"MakeMKV v1.17.7 linux(x64-release) started","%1 started","MakeMKV v1.17.7 linux(x64-release)"
+DRV:0,2,999,12,"BD-ROM HL-DT-ST BD-RE WH16NS40 1.05","IRON_MAN_3","/dev/sr0"
+TCOUNT:0
+MSG:5011,0,0,"Operation successfully completed","Operation successfully completed"
