@@ -215,6 +215,16 @@ func writeFileAtomic(path string, data []byte) error {
 	return nil
 }
 
+// CheckTools reports whether ffprobe is present and runnable, so the daemon
+// can disable Blu-ray ripping at startup instead of failing on the first
+// subtitle analysis.
+func (a *Analyzer) CheckTools(ctx context.Context) error {
+	if _, err := a.runner().Run(ctx, a.ffprobe(), "-version"); err != nil {
+		return fmt.Errorf("subtitle: %s not found or not runnable: %w", a.ffprobe(), err)
+	}
+	return nil
+}
+
 func (a *Analyzer) runner() CommandRunner {
 	if a.Runner != nil {
 		return a.Runner

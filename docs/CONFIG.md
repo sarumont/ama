@@ -129,6 +129,13 @@ you set `AMA_MAKEMKV_ACCEPT_EULA=yes`, after reading the EULA
 <https://www.makemkv.com/eula/>). Without it the container runs normally and
 CD ripping works, but Blu-ray ripping is disabled (startup logs say so).
 
+More generally, AMA probes its external tools at startup. If any Blu-ray
+tool (`makemkvcon`, `ffprobe`, `ffmpeg`, `pgsrip`, `mkvmerge`) or the CD tool
+(`whipper`) is missing, that disc kind is disabled rather than the daemon
+failing: the startup log and a web UI banner name the missing tool, and a
+disc of that kind is recorded as an error in History and ejected (when
+`disc.eject_on_complete` is set) instead of being ripped.
+
 To build locally instead of pulling — e.g. to bundle extra Tesseract
 languages — run `docker build -t ama:latest .` and set `image: ama:latest` in
 your compose file.

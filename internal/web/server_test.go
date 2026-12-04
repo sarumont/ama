@@ -266,3 +266,22 @@ func TestStartFailsOnBadBind(t *testing.T) {
 		t.Error("Ready() not closed after failed bind")
 	}
 }
+
+func TestToolWarningsBanner(t *testing.T) {
+	srv := newTestServer(t)
+	const msg = "Blu-ray ripping disabled: makemkvcon not found in PATH"
+
+	get := func() string {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/history", nil))
+		return rec.Body.String()
+	}
+
+	if body := get(); strings.Contains(body, "tool-banner") {
+		t.Error("banner rendered with no tool warnings set")
+	}
+	srv.SetToolWarnings([]string{msg})
+	if body := get(); !strings.Contains(body, msg) {
+		t.Errorf("page does not show tool warning %q", msg)
+	}
+}

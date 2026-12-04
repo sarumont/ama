@@ -430,3 +430,19 @@ func TestExecRunnerHonorsContext(t *testing.T) {
 		t.Fatal("expected an error from a canceled context")
 	}
 }
+
+func TestAnalyzerCheckTools(t *testing.T) {
+	ok := &fakeRunner{}
+	if err := (&Analyzer{Runner: ok}).CheckTools(context.Background()); err != nil {
+		t.Errorf("CheckTools() = %v, want nil", err)
+	}
+	if len(ok.calls) != 1 || ok.calls[0][0] != "ffprobe" {
+		t.Errorf("calls = %v, want one ffprobe probe", ok.calls)
+	}
+
+	missing := &fakeRunner{streamsErr: errors.New(`exec: "ffprobe": executable file not found in $PATH`)}
+	err := (&Analyzer{Runner: missing}).CheckTools(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "ffprobe not found") {
+		t.Errorf("CheckTools() = %v, want an error naming ffprobe", err)
+	}
+}

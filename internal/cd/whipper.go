@@ -405,6 +405,21 @@ func sanitizePathComponent(s string) string {
 	return s
 }
 
+// CheckTools reports whether whipper can be run, so the daemon can disable
+// CD ripping at startup instead of failing on the first disc. Any exit, even
+// non-zero, proves whipper ran; a missing binary is ErrNotInstalled, and
+// anything else (not executable, timed out) is an error too.
+func (c *Client) CheckTools(ctx context.Context) error {
+	_, _, err := c.runner().RunCapture(ctx, c.binary(), "--version")
+	if _, exited := exitCode(err); err == nil || exited {
+		return nil
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return ErrNotInstalled
+	}
+	return fmt.Errorf("cd: %s not runnable: %w", c.binary(), err)
+}
+
 func (c *Client) binary() string {
 	if c.Binary != "" {
 		return c.Binary

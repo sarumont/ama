@@ -206,6 +206,32 @@ func NewClient(minLengthSeconds int) *Client {
 	}
 }
 
+// CheckTools reports whether makemkvcon can be run, so the daemon can
+// disable Blu-ray ripping at startup instead of failing on the first disc.
+// Any exit, even non-zero (an unrecognized flag), proves makemkvcon ran; a
+// missing binary is ErrNotInstalled, and anything else (not executable,
+// timed out) is an error too.
+func (c *Client) CheckTools(ctx context.Context) error {
+	runner := c.Runner
+	if runner == nil {
+		runner = ExecRunner{}
+	}
+	binary := c.Binary
+	if binary == "" {
+		binary = DefaultBinary
+	}
+	err := runner.Run(ctx, binary, func([]byte) error { return nil }, "--version")
+	var exited interface{ ExitCode() int }
+	switch {
+	case err == nil, errors.As(err, &exited):
+		return nil
+	case errors.Is(err, exec.ErrNotFound):
+		return ErrNotInstalled
+	default:
+		return fmt.Errorf("%s not runnable: %w", binary, err)
+	}
+}
+
 // Info enumerates every title on source without ripping, regardless of
 // MinLengthSeconds. source is a makemkvcon source specifier such as "disc:0"
 // or "dev:/dev/sr0".

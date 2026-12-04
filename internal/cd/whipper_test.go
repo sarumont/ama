@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -349,5 +350,31 @@ func TestLogPathSanitizesLeadingDot(t *testing.T) {
 	want := filepath.Join("/music", "_38 Special", "Wild-Eyed Southern Boys", "_38 Special - Wild-Eyed Southern Boys.log")
 	if got != want {
 		t.Errorf("logPath = %q, want %q", got, want)
+	}
+}
+
+func TestCheckTools(t *testing.T) {
+	tests := []struct {
+		name         string
+		err          error
+		wantErr      bool
+		notInstalled bool
+	}{
+		{name: "present", err: nil},
+		{name: "present, non-zero exit", err: &exitError{code: 2}},
+		{name: "missing", err: &exec.Error{Name: DefaultBinary, Err: exec.ErrNotFound}, wantErr: true, notInstalled: true},
+		{name: "not runnable", err: context.DeadlineExceeded, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := &fakeRunner{err: tt.err}
+			err := (&Client{Runner: runner}).CheckTools(context.Background())
+			if (err != nil) != tt.wantErr || errors.Is(err, ErrNotInstalled) != tt.notInstalled {
+				t.Errorf("CheckTools() = %v, want error %v (ErrNotInstalled %v)", err, tt.wantErr, tt.notInstalled)
+			}
+			if len(runner.gotArgs) == 0 || runner.gotArgs[0] != DefaultBinary {
+				t.Errorf("probed %v, want %q", runner.gotArgs, DefaultBinary)
+			}
+		})
 	}
 }
