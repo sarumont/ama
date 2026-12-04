@@ -443,6 +443,14 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 		d.log.Error("setting status to ripping", "path", path, "err", err)
 	}
 
+	// One disc at a time, so the shared client's callback is this rip's
+	// alone until it returns.
+	progress := newProgressRecorder(path, d.log)
+	d.cd.OnProgress = func(p cd.Progress) {
+		progress.record(fmt.Sprintf("Ripping track %d of %d", p.Track, p.Tracks), p.Percent)
+	}
+	defer func() { d.cd.OnProgress = nil }()
+
 	result, err := d.cd.Rip(ctx, device, release, root)
 	if err != nil {
 		recordError(path, d.log, "ripping CD", err)
