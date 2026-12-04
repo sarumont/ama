@@ -40,6 +40,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -94,16 +95,10 @@ var ErrNotInstalled = errors.New("cd: whipper not found in PATH")
 // and stderr. It has exactly [internal/testutil.CaptureRunner]'s shape, so
 // tests can pass a *testutil.FakeRunner or *testutil.FixtureRunner directly.
 //
-// whipper's own progress reporting -- a single cdparanoia
-// carriage-return-updated meter on stderr, not structured per-record output
-// like MakeMKV's PRGC/PRGV -- carries little structure worth streaming
-// line-by-line, and a CD rip runs for minutes rather than the multi-hour
-// Blu-ray rips that justified bluray.CommandRunner's live callback. A
-// capture-then-parse Runner is simpler and sufficient for v1; see
-// internal/testutil/runner.go's CaptureRunner doc, which was written with
-// this exact tool in mind. What the web UI queue view shows while a rip is
-// in progress comes from the manifest's "ripping" status plus the track list
-// Identify already returned, not from live per-line parsing.
+// Rip results are parsed after the fact from whipper's .log, so capture is
+// all a Runner must do. Live progress is an optional extra: a Runner that
+// also implements teeRunner (ExecRunner does) lets Rip parse whipper's
+// human-readable progress text as it arrives; see progress.go.
 type CommandRunner interface {
 	RunCapture(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
 }
@@ -122,6 +117,21 @@ type ExecRunner struct {
 // own Err() rather than as whatever exec makes of a killed process, so
 // callers can tell a cancelled rip from a genuine failure with errors.Is.
 func (r ExecRunner) RunCapture(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error) {
+	return r.RunCaptureTee(ctx, nil, nil, name, args...)
+}
+
+// teeRunner is a CommandRunner that can also copy stdout and stderr to
+// writers as the command produces them, so Rip can report progress before
+// whipper exits. It is optional: a runner without it (a test fake) just
+// rips without progress.
+type teeRunner interface {
+	RunCaptureTee(ctx context.Context, stdoutTee, stderrTee io.Writer, name string, args ...string) (stdout, stderr []byte, err error)
+}
+
+// RunCaptureTee is RunCapture that also copies stdout and stderr, as they
+// arrive, to stdoutTee and stderrTee when non-nil. The two are written
+// from separate goroutines.
+func (r ExecRunner) RunCaptureTee(ctx context.Context, stdoutTee, stderrTee io.Writer, name string, args ...string) (stdout, stderr []byte, err error) {
 	configHome := r.ConfigHome
 	if configHome == "" {
 		configHome = DefaultConfigHome()
@@ -132,8 +142,8 @@ func (r ExecRunner) RunCapture(ctx context.Context, name string, args ...string)
 
 	var outBuf, errBuf bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdout = &outBuf
-	cmd.Stderr = &errBuf
+	cmd.Stdout = tee(&outBuf, stdoutTee)
+	cmd.Stderr = tee(&errBuf, stderrTee)
 	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+configHome)
 	// cmd.Stdin is deliberately left nil: Go hands the child /dev/null, so
 	// if whipper ever reaches its one input() call (guarded by --prompt,
@@ -147,6 +157,13 @@ func (r ExecRunner) RunCapture(ctx context.Context, name string, args ...string)
 		return outBuf.Bytes(), errBuf.Bytes(), runErr
 	}
 	return outBuf.Bytes(), errBuf.Bytes(), nil
+}
+
+func tee(buf *bytes.Buffer, w io.Writer) io.Writer {
+	if w == nil {
+		return buf
+	}
+	return io.MultiWriter(buf, w)
 }
 
 // DefaultConfigHome is the XDG_CONFIG_HOME ExecRunner points whipper at when
@@ -218,6 +235,11 @@ type Client struct {
 	// AccurateRip checksums are meaningless without the right offset, and
 	// whipper itself refuses to rip without one.
 	ReadOffsets map[string]int
+	// OnProgress, if set, is called as whipper reports progress during Rip
+	// (see progress.go). Only a Runner that can stream output (ExecRunner)
+	// reports any. It must return quickly: whipper blocks on its output
+	// pipes until something reads them.
+	OnProgress func(Progress)
 }
 
 // NewClient returns a Client that shells out to the real whipper and looks
@@ -342,7 +364,14 @@ func (c *Client) Rip(ctx context.Context, device string, release musicbrainz.Rel
 		"-k",
 	}
 
-	_, stderr, runErr := c.runner().RunCapture(ctx, c.binary(), args...)
+	var stderr []byte
+	var runErr error
+	if tr, ok := c.runner().(teeRunner); ok && c.OnProgress != nil {
+		p := &progressParser{onProgress: c.OnProgress}
+		_, stderr, runErr = tr.RunCaptureTee(ctx, p.writer(), p.writer(), c.binary(), args...)
+	} else {
+		_, stderr, runErr = c.runner().RunCapture(ctx, c.binary(), args...)
+	}
 	if runErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("%w: %v", ctxErr, runErr)
