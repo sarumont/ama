@@ -114,7 +114,9 @@ func TestCheckToolsDisablesKindWithMissingTool(t *testing.T) {
 }
 
 func TestCheckToolsCancelledDisablesNothing(t *testing.T) {
-	d := toolDaemon(t, "")
+	// whipper is missing, so without the cancellation guard CD would be
+	// disabled.
+	d := toolDaemon(t, "whipper")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := d.checkTools(ctx); err != nil {
@@ -122,6 +124,11 @@ func TestCheckToolsCancelledDisablesNothing(t *testing.T) {
 	}
 	if len(d.disabled) != 0 {
 		t.Errorf("disabled = %v, want none after a cancelled startup", d.disabled)
+	}
+	rec := httptest.NewRecorder()
+	d.web.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/history", nil))
+	if strings.Contains(rec.Body.String(), "tool-banner") {
+		t.Error("banner shown after a cancelled startup")
 	}
 }
 
