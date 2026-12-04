@@ -21,6 +21,9 @@ type progressRecorder struct {
 	log  *slog.Logger
 	now  func() time.Time
 	last time.Time
+	// lastDone is the operation last written at 100%, so MakeMKV's
+	// repeated final PRGV records don't each cost a write.
+	lastDone string
 }
 
 func newProgressRecorder(path string, log *slog.Logger) *progressRecorder {
@@ -28,16 +31,24 @@ func newProgressRecorder(path string, log *slog.Logger) *progressRecorder {
 }
 
 // record stores operation and percent (0–100) in the manifest, unless the
-// previous write was less than progressInterval ago. A 100% report is always
-// written, so a finished operation never sits at a stale 98% while the
-// pipeline moves on. A failed write is logged, not returned: progress is
-// advisory and must never fail a rip.
+// previous write was less than progressInterval ago. An operation's first
+// 100% report is always written, so a finished operation never sits at a
+// stale 98% while the pipeline moves on. A failed write is logged, not
+// returned: progress is advisory and must never fail a rip.
 func (r *progressRecorder) record(operation string, percent float64) {
 	now := r.now()
-	if percent < 100 && !r.last.IsZero() && now.Sub(r.last) < progressInterval {
+	done := percent >= 100
+	if done && operation == r.lastDone {
+		return
+	}
+	if !done && !r.last.IsZero() && now.Sub(r.last) < progressInterval {
 		return
 	}
 	r.last = now
+	r.lastDone = ""
+	if done {
+		r.lastDone = operation
+	}
 	p := &manifest.Progress{Operation: operation, Percent: percent, UpdatedAt: now.UTC()}
 	if err := manifest.Update(r.path, func(mm *manifest.Manifest) error {
 		mm.Progress = p

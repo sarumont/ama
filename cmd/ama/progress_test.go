@@ -31,6 +31,9 @@ func TestProgressRecorderThrottles(t *testing.T) {
 		{progressInterval, "Saving", 30, "Saving", 30}, // interval elapsed
 		{progressInterval - time.Nanosecond, "Saving", 40, "Saving", 30},
 		{0, "Saving", 100, "Saving", 100}, // completion always lands
+		{0, "Saving", 50, "Saving", 100},  // within interval: dropped
+		{progressInterval, "Saving", 100, "Saving", 100},
+		{0, "Analyzing", 100, "Analyzing", 100}, // new operation's completion lands
 	}
 	for i, s := range steps {
 		now = now.Add(s.advance)
