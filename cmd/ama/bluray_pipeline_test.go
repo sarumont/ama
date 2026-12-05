@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -91,6 +92,9 @@ type fakeMakeMKV struct {
 	fixtures *testutil.FixtureRunner
 	tempRoot string
 	stages   *stageRecorder
+	// onInfo, if set, runs when makemkvcon info is invoked; a non-nil error
+	// is returned in place of the recorded output.
+	onInfo func() error
 }
 
 var outputFileRecord = regexp.MustCompile(`^TINFO:\d+,27,0,"(.+)"$`)
@@ -108,6 +112,11 @@ func (f *fakeMakeMKV) Run(ctx context.Context, name string, onLine func([]byte) 
 		stage = "makemkvcon mkv"
 	}
 	f.stages.observe(stage)
+	if staging == "" && f.onInfo != nil {
+		if err := f.onInfo(); err != nil {
+			return err
+		}
+	}
 
 	stdout, err := f.fixtures.Run(ctx, name, key...)
 	for _, line := range bytes.Split(bytes.TrimSuffix(stdout, []byte("\n")), []byte("\n")) {
@@ -297,21 +306,7 @@ func confirmViaManifest(t *testing.T, ctx context.Context, root string, c confir
 		paths, _ := filepath.Glob(filepath.Join(root, "*", "*.manifest.json"))
 		if len(paths) == 1 {
 			if m, err := manifest.Read(paths[0]); err == nil && m.Status == manifest.StatusPendingConfirmation {
-				err := manifest.Update(paths[0], func(mm *manifest.Manifest) error {
-					mm.Identification.Title = c.title
-					mm.Identification.Year = c.year
-					if c.tmdbID != 0 {
-						id := c.tmdbID
-						mm.Identification.TMDBID = &id
-					}
-					mm.Identification.Confirmed = true
-					now := time.Now().UTC()
-					mm.Identification.ConfirmedAt = &now
-					mm.Identification.ConfirmedBy = "user"
-					mm.Status = manifest.StatusRipping
-					return nil
-				})
-				if err != nil {
+				if err := applyConfirmation(paths[0], c); err != nil {
 					t.Fatalf("confirming: %v", err)
 				}
 				return
@@ -323,6 +318,24 @@ func confirmViaManifest(t *testing.T, ctx context.Context, root string, c confir
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+// applyConfirmation writes c to the manifest at path as a user confirmation.
+func applyConfirmation(path string, c confirmation) error {
+	return manifest.Update(path, func(mm *manifest.Manifest) error {
+		mm.Identification.Title = c.title
+		mm.Identification.Year = c.year
+		if c.tmdbID != 0 {
+			id := c.tmdbID
+			mm.Identification.TMDBID = &id
+		}
+		mm.Identification.Confirmed = true
+		now := time.Now().UTC()
+		mm.Identification.ConfirmedAt = &now
+		mm.Identification.ConfirmedBy = "user"
+		mm.Status = manifest.StatusRipping
+		return nil
+	})
 }
 
 type wantTrack struct {
@@ -367,7 +380,11 @@ func TestRipBluRayPipeline(t *testing.T) {
 		tmdbDown  bool
 		threshold *float64
 		confirm   *confirmation // nil: expect auto-confirmation
-		failAdd   bool
+		// confirmDuringInfo applies confirm while title info is read, before
+		// the pipeline asks for confirmation.
+		confirmDuringInfo bool
+		failInfo          bool
+		failAdd           bool
 
 		wantStatus    manifest.Status
 		wantStages    []string
@@ -408,6 +425,34 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantRadarr:    radarrAddAndScan,
 			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
 			wantProcessed: true,
+		},
+		{
+			name:              "user confirm during title info beats auto-confirm",
+			fixture:           "standard",
+			discTitle:         "Iron Man 3",
+			threshold:         &autoConfirm,
+			confirm:           ironMan3,
+			confirmDuringInfo: true,
+			wantStatus:        manifest.StatusComplete,
+			wantStages:        stagesFullRip,
+			wantTracks:        tracksStandard,
+			wantDir:           ironMan3Dir,
+			wantTMDB:          true,
+			wantRadarr:        radarrAddAndScan,
+			wantArr:           &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed:     true,
+		},
+		{
+			// Candidates are recorded before title info, so they survive.
+			name:       "title info failure keeps candidates",
+			fixture:    "empty",
+			discTitle:  "Iron Man 3",
+			threshold:  &autoConfirm,
+			failInfo:   true,
+			wantStatus: manifest.StatusError,
+			wantStages: []string{"makemkvcon info:identifying"},
+			wantErrors: []string{"reading title info"},
+			wantTMDB:   true,
 		},
 		{
 			// Every ReadDiscInfo failure wraps bluray.ErrNoMetadata today, so a
@@ -542,15 +587,25 @@ func TestRipBluRayPipeline(t *testing.T) {
 
 			log := newTestLogger()
 			tools := &fakeSubtitleTools{stages: stages}
+			makemkv := &fakeMakeMKV{
+				fixtures: testutil.NewFixtureRunner(nonFatalTB{t}, filepath.Join("testdata", "bluray", tt.fixture)),
+				tempRoot: temp,
+				stages:   stages,
+			}
+			switch {
+			case tt.failInfo:
+				makemkv.onInfo = func() error { return errors.New("makemkvcon: drive read error") }
+			case tt.confirmDuringInfo:
+				makemkv.onInfo = func() error {
+					_, path := findManifest(t, movies)
+					return applyConfirmation(path, *tt.confirm)
+				}
+			}
 			d := &daemon{
 				cfg: cfg,
 				log: log,
 				bluray: &bluray.Client{
-					Runner: &fakeMakeMKV{
-						fixtures: testutil.NewFixtureRunner(nonFatalTB{t}, filepath.Join("testdata", "bluray", tt.fixture)),
-						tempRoot: temp,
-						stages:   stages,
-					},
+					Runner:           makemkv,
 					MinLengthSeconds: cfg.MakeMKV.MinTrackDuration,
 					Log:              log,
 				},
@@ -575,7 +630,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			// Registered after the TempDirs, so it runs before their removal:
 			// a test that fails early still stops the pipeline first.
 			t.Cleanup(func() { cancel(); <-done })
-			if tt.confirm != nil {
+			if tt.confirm != nil && !tt.confirmDuringInfo {
 				confirmViaManifest(t, ctx, movies, *tt.confirm)
 			}
 			select {
@@ -585,7 +640,11 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 
 			m, path := findManifest(t, movies)
-			dir := filepath.Join(movies, tt.wantDir)
+			wantDir := tt.wantDir
+			if wantDir == "" {
+				wantDir = m.ID // never confirmed, so never relocated
+			}
+			dir := filepath.Join(movies, wantDir)
 			if got := filepath.Dir(path); got != dir {
 				t.Errorf("manifest dir = %q, want %q", got, dir)
 			}
@@ -602,8 +661,14 @@ func TestRipBluRayPipeline(t *testing.T) {
 				t.Errorf("TMDB queried = %v, want %v", got, tt.wantTMDB)
 			}
 			wantConfirmedBy := "auto"
-			if tt.confirm != nil {
+			switch {
+			case tt.confirm != nil:
 				wantConfirmedBy = "user"
+			case tt.failInfo:
+				wantConfirmedBy = ""
+				if len(m.Identification.Candidates) == 0 {
+					t.Error("candidates not recorded before title info failed")
+				}
 			}
 			if m.Identification.ConfirmedBy != wantConfirmedBy {
 				t.Errorf("confirmed_by = %q, want %q", m.Identification.ConfirmedBy, wantConfirmedBy)

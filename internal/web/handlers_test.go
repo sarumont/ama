@@ -510,7 +510,7 @@ func TestHandleConfirmPendingBluRayShowsTMDBDetails(t *testing.T) {
 
 	mustContain(t, body, "<dt>Main feature</dt><dd>2h10m7s</dd>")
 	// Original title, release date, and runtime against the 130-minute feature.
-	mustContain(t, body, "<br><small>Confirmación Pendiente · 2026-03-14 · 128 min (disc feature 130 min, &#43;2)</small>")
+	mustContain(t, body, "<br><small>Confirmación Pendiente · 2026-03-14 · 128 min (disc feature 2 min longer)</small>")
 	mustContain(t, body, `<a href="https://www.themoviedb.org/movie/555" rel="noreferrer">TMDB 555</a>`)
 	// The 390-character overview is cut short.
 	mustContain(t, body, "A long synopsis sen…</small>")

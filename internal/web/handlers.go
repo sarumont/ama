@@ -337,7 +337,14 @@ func bluRayCandidateView(c manifest.Candidate, featureSeconds int) candidateView
 		runtime = fmt.Sprintf("%d min", c.RuntimeMinutes)
 		if featureSeconds > 0 {
 			disc := (featureSeconds + 30) / 60
-			runtime += fmt.Sprintf(" (disc feature %d min, %+d)", disc, disc-c.RuntimeMinutes)
+			switch delta := disc - c.RuntimeMinutes; {
+			case delta > 0:
+				runtime += fmt.Sprintf(" (disc feature %d min longer)", delta)
+			case delta < 0:
+				runtime += fmt.Sprintf(" (disc feature %d min shorter)", -delta)
+			default:
+				runtime += " (matches disc feature)"
+			}
 		}
 	}
 	return candidateView{

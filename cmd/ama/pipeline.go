@@ -73,11 +73,25 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	top := identify.TopN(ranked, 3)
 	runtimes := d.tmdbRuntimes(ctx, top)
 
+	// Candidates are recorded before title info is read, so they survive an
+	// Info failure.
+	err := manifest.Update(path, func(mm *manifest.Manifest) error {
+		mm.Identification.Candidates = candidatesToManifest(top, runtimes)
+		return nil
+	})
+	if err != nil {
+		recordError(path, d.log, "recording identification candidates", err)
+		return
+	}
+
 	// Titles are read before confirmation so the confirm page can compare
 	// each candidate's runtime with the disc's main feature.
 	source := "dev:" + device
 	allTracks, err := d.bluray.Info(ctx, source)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		recordError(path, d.log, "reading title info", err)
 		return
 	}
@@ -93,8 +107,9 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 
 	err = manifest.Update(path, func(mm *manifest.Manifest) error {
 		mm.Disc.FeatureDurationSeconds = featureSeconds
-		mm.Identification.Candidates = candidatesToManifest(top, runtimes)
-		if len(top) > 0 && identify.ShouldAutoConfirm(ranked, d.cfg.TMDB.AutoConfirmThreshold) {
+		// The user may have confirmed from the web UI while title info was
+		// being read; that choice wins over auto-confirmation.
+		if len(top) > 0 && !mm.Identification.Confirmed && identify.ShouldAutoConfirm(ranked, d.cfg.TMDB.AutoConfirmThreshold) {
 			best := top[0]
 			tmdbID := best.TMDBID
 			mm.Identification.TMDBID = &tmdbID
@@ -118,7 +133,7 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		return nil
 	})
 	if err != nil {
-		recordError(path, d.log, "recording identification candidates", err)
+		recordError(path, d.log, "recording identification", err)
 		return
 	}
 
@@ -498,20 +513,17 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 	d.ejectIfConfigured(ctx, device)
 }
 
-// tmdbRuntimes looks up each candidate's runtime, keyed by TMDB id. A failed
-// lookup is logged and skipped, since runtime only helps the user tell
-// candidates apart; a rate limit stops the remaining lookups rather than
-// adding to it.
+// tmdbRuntimes looks up each candidate's runtime, keyed by TMDB id. Runtime
+// only helps the user tell candidates apart, so the first failure is logged
+// and stops the remaining lookups: a rate limit must not be added to, and a
+// slow or failing TMDB must not hold up the confirm page.
 func (d *daemon) tmdbRuntimes(ctx context.Context, candidates []identify.RankedCandidate) map[int]int {
 	runtimes := make(map[int]int, len(candidates))
 	for _, c := range candidates {
 		runtime, err := d.tmdb.Runtime(ctx, c.TMDBID)
 		if err != nil {
-			d.log.Warn("tmdb runtime lookup failed", "tmdb_id", c.TMDBID, "err", err)
-			if errors.Is(err, identify.ErrRateLimited) {
-				break
-			}
-			continue
+			d.log.Warn("tmdb runtime lookup failed; skipping the rest", "tmdb_id", c.TMDBID, "err", err)
+			break
 		}
 		runtimes[c.TMDBID] = runtime
 	}
