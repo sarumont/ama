@@ -253,3 +253,12 @@ func TestNewDefaults(t *testing.T) {
 		t.Errorf("default http client has no timeout: %+v", client.http)
 	}
 }
+
+func TestPosterURL(t *testing.T) {
+	if got := PosterURL("/abc.jpg"); got != "https://image.tmdb.org/t/p/w185/abc.jpg" {
+		t.Errorf("PosterURL(/abc.jpg) = %q", got)
+	}
+	if got := PosterURL(""); got != "" {
+		t.Errorf("PosterURL(\"\") = %q, want empty", got)
+	}
+}

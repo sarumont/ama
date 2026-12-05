@@ -38,12 +38,13 @@ tooling (subtitle OCR processor, Radarr integration, extras sorting workflow).
     "imdb_id": "tt1300854",
     "title": "Iron Man 3",
     "year": 2013,
+    "cover_art_url": "https://image.tmdb.org/t/p/w185/qhPtAc1TKbMPqNvcdXSOn9Bn7hZ.jpg",
     "confidence": 0.97,
     "confirmed": true,
     "confirmed_at": "2026-08-19T14:23:45Z",
     "confirmed_by": "user",
     "candidates": [
-      { "tmdb_id": 68721, "title": "Iron Man 3", "year": 2013, "score": 0.97 },
+      { "tmdb_id": 68721, "title": "Iron Man 3", "year": 2013, "cover_art_url": "https://image.tmdb.org/t/p/w185/qhPtAc1TKbMPqNvcdXSOn9Bn7hZ.jpg", "score": 0.97 },
       { "tmdb_id": 99861, "title": "Avengers: Age of Ultron", "year": 2015, "score": 0.12 }
     ]
   },
@@ -133,6 +134,10 @@ tooling (subtitle OCR processor, Radarr integration, extras sorting workflow).
 
 Blu-ray rips populate whichever of `radarr`/`sonarr` matches the content type;
 the other is left in its zero state. CD rips omit both blocks entirely.
+
+`cover_art_url` (on `identification` and on each candidate) is a thumbnail of
+the match's artwork: a TMDB poster for a Blu-ray, a Cover Art Archive front
+cover for a CD. It is omitted when there is none.
 
 ### Progress
 

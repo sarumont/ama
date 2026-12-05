@@ -334,7 +334,7 @@ img.cover-art {
 img.cover-thumb {
   width: 32px;
   height: 32px;
-  object-fit: cover;
+  object-fit: contain;
   margin-right: 0.5rem;
   vertical-align: middle;
   border-radius: 2px;
@@ -344,7 +344,7 @@ img.cover-candidate {
   float: left;
   width: 64px;
   height: 64px;
-  object-fit: cover;
+  object-fit: contain;
   margin-right: 0.75rem;
   border-radius: 2px;
 }

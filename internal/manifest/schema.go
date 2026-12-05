@@ -265,8 +265,10 @@ type Identification struct {
 	MBReleaseGroupID string `json:"mb_release_group_id,omitempty"`
 	Artist           string `json:"artist,omitempty"`
 	Album            string `json:"album,omitempty"`
-	// CoverArtURL is the confirmed release's front cover thumbnail on the
-	// Cover Art Archive, omitted when it has none.
+	// CoverArtURL is the confirmed match's artwork thumbnail, omitted when it
+	// has none: a CD release's front cover on the Cover Art Archive, or a
+	// Blu-ray movie's TMDB poster. Despite sitting with the CD fields, both
+	// variants use it.
 	CoverArtURL string `json:"cover_art_url,omitempty"`
 
 	// Year is the release year of the movie or album, omitted while unknown.
@@ -307,7 +309,9 @@ type Candidate struct {
 	TrackCount       int    `json:"track_count,omitempty"`
 	Label            string `json:"label,omitempty"`
 	CatalogNumber    string `json:"catalog_number,omitempty"`
-	CoverArtURL      string `json:"cover_art_url,omitempty"`
+	// CoverArtURL is shared despite its placement: the CD release's
+	// Cover Art Archive thumbnail or the Blu-ray movie's TMDB poster.
+	CoverArtURL string `json:"cover_art_url,omitempty"`
 
 	// Shared.
 	Year  int     `json:"year,omitempty"`
