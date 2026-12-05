@@ -184,14 +184,15 @@ func TestTrackInfoFor(t *testing.T) {
 
 func TestCandidatesToManifest(t *testing.T) {
 	ranked := []identify.RankedCandidate{
-		{Candidate: identify.Candidate{TMDBID: 68721, Title: "Iron Man 3", Year: 2013, PosterPath: "/im3.jpg"}, Score: 0.97},
+		{Candidate: identify.Candidate{TMDBID: 68721, Title: "Iron Man 3", OriginalTitle: "Iron Man Three", Year: 2013, ReleaseDate: "2013-04-18", Overview: "Tony.", PosterPath: "/im3.jpg"}, Score: 0.97},
 		{Candidate: identify.Candidate{TMDBID: 1, Title: "No Poster"}, Score: 0.1},
 	}
+	runtimes := map[int]int{68721: 130} // no runtime for id 1: lookup failed or TMDB has none
 	want := []manifest.Candidate{
-		{TMDBID: 68721, Title: "Iron Man 3", Year: 2013, CoverArtURL: "https://image.tmdb.org/t/p/w185/im3.jpg", Score: 0.97},
+		{TMDBID: 68721, Title: "Iron Man 3", OriginalTitle: "Iron Man Three", Overview: "Tony.", RuntimeMinutes: 130, Date: "2013-04-18", Year: 2013, CoverArtURL: "https://image.tmdb.org/t/p/w185/im3.jpg", Score: 0.97},
 		{TMDBID: 1, Title: "No Poster", Score: 0.1},
 	}
-	if got := candidatesToManifest(ranked); !reflect.DeepEqual(got, want) {
+	if got := candidatesToManifest(ranked, runtimes); !reflect.DeepEqual(got, want) {
 		t.Errorf("candidatesToManifest() = %+v, want %+v", got, want)
 	}
 }

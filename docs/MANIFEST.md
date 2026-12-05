@@ -29,7 +29,8 @@ tooling (subtitle OCR processor, Radarr integration, extras sorting workflow).
   "disc": {
     "type": "bluray",
     "label": "MARVELS_IRON_MAN_3_BLU_RAY",
-    "device": "/dev/sr0"
+    "device": "/dev/sr0",
+    "feature_duration_seconds": 7647
   },
 
   "identification": {
@@ -44,8 +45,8 @@ tooling (subtitle OCR processor, Radarr integration, extras sorting workflow).
     "confirmed_at": "2026-08-19T14:23:45Z",
     "confirmed_by": "user",
     "candidates": [
-      { "tmdb_id": 68721, "title": "Iron Man 3", "year": 2013, "cover_art_url": "https://image.tmdb.org/t/p/w185/qhPtAc1TKbMPqNvcdXSOn9Bn7hZ.jpg", "score": 0.97 },
-      { "tmdb_id": 99861, "title": "Avengers: Age of Ultron", "year": 2015, "score": 0.12 }
+      { "tmdb_id": 68721, "title": "Iron Man 3", "original_title": "Iron Man 3", "overview": "When Tony Stark's world is torn apart by a formidable terrorist called the Mandarin, he starts an odyssey of rebuilding and retribution.", "runtime_minutes": 130, "date": "2013-04-18", "year": 2013, "cover_art_url": "https://image.tmdb.org/t/p/w185/qhPtAc1TKbMPqNvcdXSOn9Bn7hZ.jpg", "score": 0.97 },
+      { "tmdb_id": 99861, "title": "Avengers: Age of Ultron", "original_title": "Avengers: Age of Ultron", "runtime_minutes": 141, "date": "2015-04-22", "year": 2015, "score": 0.12 }
     ]
   },
 
@@ -138,6 +139,12 @@ the other is left in its zero state. CD rips omit both blocks entirely.
 `cover_art_url` (on `identification` and on each candidate) is a thumbnail of
 the match's artwork: a TMDB poster for a Blu-ray, a Cover Art Archive front
 cover for a CD. It is omitted when there is none.
+
+A Blu-ray candidate also carries TMDB's `original_title`, `overview`, release
+`date` and `runtime_minutes` (omitted when TMDB has none or the lookup failed).
+`disc.feature_duration_seconds` is the main feature's duration from MakeMKV's
+title info, read before confirmation so the confirm page can show how each
+candidate's runtime compares; it is omitted until known.
 
 ### Progress
 

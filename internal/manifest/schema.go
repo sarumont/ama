@@ -239,6 +239,10 @@ type Disc struct {
 	// MBDiscID is a CD's MusicBrainz disc ID (computed from its TOC), set
 	// once whipper has read the disc. CD only.
 	MBDiscID string `json:"mb_disc_id,omitempty"`
+	// FeatureDurationSeconds is the main feature's duration from MakeMKV's
+	// title info, read before confirmation so candidates' TMDB runtimes can
+	// be compared against it. Blu-ray only; omitted until known.
+	FeatureDurationSeconds int `json:"feature_duration_seconds,omitempty"`
 }
 
 // Identification records how the disc was identified and against what.
@@ -290,9 +294,13 @@ type Identification struct {
 // the BD fields are tagged omitempty since a CD candidate leaves them at their
 // zero value, and vice versa.
 type Candidate struct {
-	// Blu-ray (TMDB) fields.
-	TMDBID int    `json:"tmdb_id,omitempty"`
-	Title  string `json:"title,omitempty"`
+	// Blu-ray (TMDB) fields. A Blu-ray candidate's release date uses the
+	// shared-in-practice Date field below.
+	TMDBID         int    `json:"tmdb_id,omitempty"`
+	Title          string `json:"title,omitempty"`
+	OriginalTitle  string `json:"original_title,omitempty"`
+	Overview       string `json:"overview,omitempty"`
+	RuntimeMinutes int    `json:"runtime_minutes,omitempty"`
 
 	// CD (MusicBrainz) fields.
 	MBReleaseID      string `json:"mb_release_id,omitempty"`

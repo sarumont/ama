@@ -175,6 +175,10 @@ func newTMDBServer(t *testing.T, down bool, calls *atomic.Int32) *httptest.Serve
 			http.Error(w, `{"status_code": 0, "status_message": "down"}`, http.StatusServiceUnavailable)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/movie/") {
+			_, _ = fmt.Fprint(w, `{"runtime": 130}`)
+			return
+		}
 		if r.URL.Path != "/search/movie" {
 			http.NotFound(w, r)
 			return
@@ -331,7 +335,7 @@ type wantTrack struct {
 // until finish: notifyRadarr runs without a status of its own.
 var (
 	stagesFullRip = []string{
-		"makemkvcon info:ripping",
+		"makemkvcon info:identifying",
 		"makemkvcon mkv:ripping",
 		"ffprobe:analyzing",
 		"ffmpeg:pending_ocr",
@@ -447,7 +451,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			discTitle:   "Iron Man 3",
 			threshold:   &autoConfirm,
 			wantStatus:  manifest.StatusError,
-			wantStages:  []string{"makemkvcon info:ripping", "makemkvcon mkv:ripping"},
+			wantStages:  []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
 			wantErrors:  []string{"ripping: makemkvcon: 1 titles saved, 1 failed"},
 			wantDir:     ironMan3Dir,
 			wantTMDB:    true,
@@ -459,7 +463,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			discTitle:    "Iron Man 3",
 			threshold:    &autoConfirm,
 			wantStatus:   manifest.StatusComplete,
-			wantStages:   []string{"makemkvcon info:ripping", "makemkvcon mkv:ripping", "radarr add:analyzing"},
+			wantStages:   []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping", "radarr add:analyzing"},
 			wantWarnings: []string{"no main feature was ripped; skipping subtitle analysis"},
 			wantDir:      ironMan3Dir,
 			wantTMDB:     true,
@@ -603,6 +607,15 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 			if m.Identification.ConfirmedBy != wantConfirmedBy {
 				t.Errorf("confirmed_by = %q, want %q", m.Identification.ConfirmedBy, wantConfirmedBy)
+			}
+			// Title info and TMDB runtimes are recorded before confirmation.
+			if tt.fixture == "standard" && m.Disc.FeatureDurationSeconds != 7807 {
+				t.Errorf("feature_duration_seconds = %d, want 7807", m.Disc.FeatureDurationSeconds)
+			}
+			for _, c := range m.Identification.Candidates {
+				if c.RuntimeMinutes != 130 {
+					t.Errorf("candidate %d runtime_minutes = %d, want 130", c.TMDBID, c.RuntimeMinutes)
+				}
 			}
 			if id := m.Identification.TMDBID; wantConfirmedBy == "auto" && id != nil && *id == ironMan3ID {
 				if want := "https://image.tmdb.org/t/p/w185/im3.jpg"; m.Identification.CoverArtURL != want {

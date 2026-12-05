@@ -79,6 +79,9 @@ ama/
    → disc title, year (if present)
 4. identify/tmdb.go: search TMDB
    → ranked candidates (title, year, poster, TMDB ID)
+   → runtime for each of the top 3 (/movie/{id})
+   → bluray/makemkv.go reads title info now, so the main feature's
+     duration is on the manifest for comparison before confirmation
 5. web/confirm.html: present top 3 to user
    → user selects or searches manually
    → confirmed TMDB ID written to manifest

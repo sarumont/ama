@@ -504,6 +504,24 @@ func TestHandleConfirmPendingBluRayShowsPosters(t *testing.T) {
 	}
 }
 
+func TestHandleConfirmPendingBluRayShowsTMDBDetails(t *testing.T) {
+	srv := newHandlerTestServer(t, testdataMovies, "")
+	body := get(t, srv, "/confirm/44444444-4444-4444-4444-444444444444").Body.String()
+
+	mustContain(t, body, "<dt>Main feature</dt><dd>2h10m7s</dd>")
+	// Original title, release date, and runtime against the 130-minute feature.
+	mustContain(t, body, "<br><small>Confirmación Pendiente · 2026-03-14 · 128 min (disc feature 130 min, &#43;2)</small>")
+	mustContain(t, body, `<a href="https://www.themoviedb.org/movie/555" rel="noreferrer">TMDB 555</a>`)
+	// The 390-character overview is cut short.
+	mustContain(t, body, "A long synopsis sen…</small>")
+	mustNotContain(t, body, strings.Repeat("A long synopsis sentence. ", 15))
+	// 556 has no runtime and its original title matches, so it has no
+	// details line: 555's is the only one.
+	if n := strings.Count(body, "<br><small>"); n != 1 {
+		t.Errorf("details lines = %d, want 1", n)
+	}
+}
+
 func TestHandleConfirmSubmitBluRayUnknownCandidate(t *testing.T) {
 	movies := copyFixtureDir(t, testdataMovies+"/Pending Confirm (2026)")
 	srv := newHandlerTestServer(t, movies, "")

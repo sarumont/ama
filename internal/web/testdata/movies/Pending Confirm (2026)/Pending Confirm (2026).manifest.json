@@ -8,6 +8,7 @@
   "disc": {
     "type": "bluray",
     "label": "PENDING_CONFIRM",
+    "feature_duration_seconds": 7807,
     "device": "/dev/sr0"
   },
 
@@ -17,7 +18,7 @@
     "year": 0,
     "confirmed": false,
     "candidates": [
-      { "tmdb_id": 555, "title": "Pending Confirm", "year": 2026, "cover_art_url": "https://image.tmdb.org/t/p/w185/pending.jpg", "score": 0.62 },
+      { "tmdb_id": 555, "title": "Pending Confirm", "original_title": "Confirmación Pendiente", "overview": "A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. A long synopsis sentence. ", "runtime_minutes": 128, "date": "2026-03-14", "year": 2026, "cover_art_url": "https://image.tmdb.org/t/p/w185/pending.jpg", "score": 0.62 },
       { "tmdb_id": 556, "title": "Pending Confirm Returns", "year": 2027, "score": 0.30 }
     ]
   },
