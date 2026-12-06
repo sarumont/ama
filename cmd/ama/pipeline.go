@@ -80,6 +80,7 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 			mm.Identification.TMDBID = &tmdbID
 			mm.Identification.Title = best.Title
 			mm.Identification.Year = best.Year
+			mm.Identification.CoverArtURL = identify.PosterURL(best.PosterPath)
 			if best.Score > 0 {
 				score := best.Score
 				mm.Identification.Confidence = &score
@@ -493,10 +494,11 @@ func candidatesToManifest(ranked []identify.RankedCandidate) []manifest.Candidat
 	out := make([]manifest.Candidate, 0, len(ranked))
 	for _, r := range ranked {
 		out = append(out, manifest.Candidate{
-			TMDBID: r.TMDBID,
-			Title:  r.Title,
-			Year:   r.Year,
-			Score:  r.Score,
+			TMDBID:      r.TMDBID,
+			Title:       r.Title,
+			Year:        r.Year,
+			CoverArtURL: identify.PosterURL(r.PosterPath),
+			Score:       r.Score,
 		})
 	}
 	return out

@@ -17,12 +17,13 @@
     "imdb_id": "tt1300854",
     "title": "Iron Man 3",
     "year": 2013,
+    "cover_art_url": "https://image.tmdb.org/t/p/w185/ironman3.jpg",
     "confidence": 0.97,
     "confirmed": true,
     "confirmed_at": "2026-08-19T14:23:45Z",
     "confirmed_by": "user",
     "candidates": [
-      { "tmdb_id": 68721, "title": "Iron Man 3", "year": 2013, "score": 0.97 },
+      { "tmdb_id": 68721, "title": "Iron Man 3", "year": 2013, "cover_art_url": "https://image.tmdb.org/t/p/w185/ironman3.jpg", "score": 0.97 },
       { "tmdb_id": 99861, "title": "Avengers: Age of Ultron", "year": 2015, "score": 0.12 }
     ]
   },

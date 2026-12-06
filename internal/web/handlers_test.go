@@ -313,8 +313,9 @@ func TestHandleHistoryListsCompletedAndErroredNewestFirst(t *testing.T) {
 	mustContain(t, body, "badge-error")
 	mustContain(t, body, "added: yes")
 
-	// A confirmed CD release shows its cover thumbnail.
+	// A confirmed CD release shows its cover thumbnail, a Blu-ray its poster.
 	mustContain(t, body, `<img class="cover-thumb" src="https://coverartarchive.org/release/b3f0a4a1-4d05-4f2e-9c39-1f0d4a2f8c11/front-250"`)
+	mustContain(t, body, `<img class="cover-thumb" src="https://image.tmdb.org/t/p/w185/ironman3.jpg"`)
 
 	// Each row links to its detail page; the raw manifest path is no longer
 	// a column (it lives on the detail page).
@@ -367,7 +368,7 @@ func TestHandleHistoryDetail(t *testing.T) {
 	mustContain(t, body, manifestPath)
 	mustContain(t, body, `&#34;id&#34;: &#34;`+id+`&#34;`) // raw manifest JSON, escaped
 	mustContain(t, body, `href="/confirm/`+id+`"`)
-	mustNotContain(t, body, `class="cover-art"`) // Blu-ray: no cover_art_url
+	mustContain(t, body, `<img class="cover-art" src="https://image.tmdb.org/t/p/w185/ironman3.jpg" alt="" referrerpolicy="no-referrer">`)
 
 	if err := os.WriteFile(manifest.LogPath(manifestPath), []byte("level=INFO msg=\"blu-ray disc detected\"\n"), 0o644); err != nil {
 		t.Fatalf("writing log: %v", err)
@@ -485,6 +486,21 @@ func TestHandleConfirmSubmitBluRayCandidateSelect(t *testing.T) {
 	}
 	if m.Identification.Year != 2026 {
 		t.Errorf("Year = %d, want 2026", m.Identification.Year)
+	}
+	const poster = "https://image.tmdb.org/t/p/w185/pending.jpg"
+	if m.Identification.CoverArtURL != poster {
+		t.Errorf("CoverArtURL = %q, want %q", m.Identification.CoverArtURL, poster)
+	}
+	mustContain(t, get(t, srv, "/api/queue").Body.String(), `<img class="cover-art" src="`+poster+`"`)
+}
+
+func TestHandleConfirmPendingBluRayShowsPosters(t *testing.T) {
+	srv := newHandlerTestServer(t, testdataMovies, "")
+	body := get(t, srv, "/confirm/44444444-4444-4444-4444-444444444444").Body.String()
+	mustContain(t, body, `<img class="cover-candidate" src="https://image.tmdb.org/t/p/w185/pending.jpg" alt="" loading="lazy" referrerpolicy="no-referrer">`)
+	// The second candidate has no poster, so exactly one renders.
+	if n := strings.Count(body, `class="cover-candidate"`); n != 1 {
+		t.Errorf("cover-candidate count = %d, want 1", n)
 	}
 }
 

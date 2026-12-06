@@ -22,6 +22,19 @@ import (
 // DefaultBaseURL is the TMDB v3 API root.
 const DefaultBaseURL = "https://api.themoviedb.org/3"
 
+// posterBaseURL is TMDB's image base at a 185px-wide thumbnail size, which
+// a Candidate's PosterPath is appended to; see PosterURL.
+const posterBaseURL = "https://image.tmdb.org/t/p/w185"
+
+// PosterURL turns a Candidate.PosterPath into a full thumbnail URL, or ""
+// when there is no poster.
+func PosterURL(posterPath string) string {
+	if posterPath == "" {
+		return ""
+	}
+	return posterBaseURL + posterPath
+}
+
 // defaultTimeout bounds a single request when the caller does not supply its own
 // http.Client.
 const defaultTimeout = 10 * time.Second

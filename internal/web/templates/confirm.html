@@ -55,6 +55,7 @@
     {{range $i, $c := .Candidates}}
     <li class="candidate{{if eq $i 0}} candidate-top{{end}}">
       {{if eq $.Manifest.Disc.Type "bluray"}}
+        {{with $c.Candidate.CoverArtURL}}<img class="cover-candidate" src="{{.}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{end}}
         <strong>{{$c.Candidate.Title}}</strong> ({{$c.Candidate.Year}}) — score {{printf "%.2f" $c.Candidate.Score}} — TMDB {{$c.Candidate.TMDBID}}
       {{else}}
         {{with $c.Candidate.CoverArtURL}}<img class="cover-candidate" src="{{.}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{end}}

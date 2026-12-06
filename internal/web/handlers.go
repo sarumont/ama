@@ -119,7 +119,7 @@ type statusView struct {
 	Device     string
 	DiscType   string
 	Title      string // BD title, or "Artist — Album" for CD; "" if not yet identified
-	CoverArt   string // confirmed CD release's cover thumbnail URL; "" if none
+	CoverArt   string // confirmed CD cover or Blu-ray poster thumbnail URL; "" if none
 	Year       int
 	TrackCount int
 	OCRDone    int
@@ -632,6 +632,7 @@ func buildBluRayConfirmMutation(r *http.Request, m *manifest.Manifest) (func(*ma
 			mm.Identification.TMDBID = &tmdbID
 			mm.Identification.Title = c.Title
 			mm.Identification.Year = c.Year
+			mm.Identification.CoverArtURL = c.CoverArtURL
 		}, nil
 	}
 	if query := strings.TrimSpace(r.FormValue("query")); query != "" {
@@ -883,7 +884,7 @@ type historyRow struct {
 	ID                    string
 	DiscType              string
 	Title                 string // "Title (Year)" for BD, "Artist — Album (Year)" for CD
-	CoverArt              string // CD release cover thumbnail URL; "" if none
+	CoverArt              string // CD cover or Blu-ray poster thumbnail URL; "" if none
 	DetectedAtShort       string // history table column; detail page shows full RFC3339
 	RippedAtDisplay       string
 	Status                string

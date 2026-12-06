@@ -180,7 +180,7 @@ func newTMDBServer(t *testing.T, down bool, calls *atomic.Int32) *httptest.Serve
 			return
 		}
 		_, _ = fmt.Fprintf(w, `{"total_pages": 1, "results": [
-			{"id": %d, "title": "Iron Man 3", "release_date": "2013-04-18", "popularity": 50},
+			{"id": %d, "title": "Iron Man 3", "release_date": "2013-04-18", "poster_path": "/im3.jpg", "popularity": 50},
 			{"id": 1726, "title": "Iron Man", "release_date": "2008-04-30", "popularity": 40}
 		]}`, ironMan3ID)
 	}))
@@ -603,6 +603,11 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 			if m.Identification.ConfirmedBy != wantConfirmedBy {
 				t.Errorf("confirmed_by = %q, want %q", m.Identification.ConfirmedBy, wantConfirmedBy)
+			}
+			if id := m.Identification.TMDBID; wantConfirmedBy == "auto" && id != nil && *id == ironMan3ID {
+				if want := "https://image.tmdb.org/t/p/w185/im3.jpg"; m.Identification.CoverArtURL != want {
+					t.Errorf("cover_art_url = %q, want %q", m.Identification.CoverArtURL, want)
+				}
 			}
 
 			if len(m.Tracks) != len(tt.wantTracks) {

@@ -17,7 +17,7 @@
     "year": 0,
     "confirmed": false,
     "candidates": [
-      { "tmdb_id": 555, "title": "Pending Confirm", "year": 2026, "score": 0.62 },
+      { "tmdb_id": 555, "title": "Pending Confirm", "year": 2026, "cover_art_url": "https://image.tmdb.org/t/p/w185/pending.jpg", "score": 0.62 },
       { "tmdb_id": 556, "title": "Pending Confirm Returns", "year": 2027, "score": 0.30 }
     ]
   },
