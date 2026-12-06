@@ -62,6 +62,7 @@ func TestSearchReturnsCandidates(t *testing.T) {
 			Title:         "Iron Man 3",
 			OriginalTitle: "Iron Man Three",
 			Year:          2013,
+			ReleaseDate:   "2013-04-18",
 			Overview:      "When Tony Stark's world is torn apart by a formidable terrorist called the Mandarin, he starts an odyssey of rebuilding and retribution.",
 			PosterPath:    "/qhPtAc1TKbMPqNvcdXSOn9Bn7hZ.jpg",
 			Popularity:    51.286,
@@ -78,6 +79,7 @@ func TestSearchReturnsCandidates(t *testing.T) {
 			Title:         "The Avengers",
 			OriginalTitle: "The Avengers",
 			Year:          2012,
+			ReleaseDate:   "2012-04-25",
 			Overview:      "When an unexpected enemy emerges and threatens global safety and security, Nick Fury finds himself in need of a team.",
 			PosterPath:    "/RYMX2wcKCBAr24UyPD7xwmjaTn.jpg",
 			Popularity:    89.771,
@@ -260,5 +262,32 @@ func TestPosterURL(t *testing.T) {
 	}
 	if got := PosterURL(""); got != "" {
 		t.Errorf("PosterURL(\"\") = %q, want empty", got)
+	}
+}
+
+func TestRuntime(t *testing.T) {
+	var got *http.Request
+	body := fixture(t, "movie.json")
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = r
+		_, _ = w.Write(body)
+	})
+
+	runtime, err := client.Runtime(context.Background(), 68721)
+	if err != nil {
+		t.Fatalf("Runtime: %v", err)
+	}
+	if runtime != 130 {
+		t.Errorf("runtime = %d, want 130", runtime)
+	}
+	if got.URL.Path != "/movie/68721" {
+		t.Errorf("path = %q, want /movie/68721", got.URL.Path)
+	}
+}
+
+func TestRuntimeRateLimited(t *testing.T) {
+	client := newTestClient(t, serveFixture(t, http.StatusTooManyRequests, "rate_limited.json"))
+	if _, err := client.Runtime(context.Background(), 68721); !errors.Is(err, ErrRateLimited) {
+		t.Errorf("err = %v, want ErrRateLimited", err)
 	}
 }

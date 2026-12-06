@@ -42,6 +42,7 @@
     <dt>Label</dt><dd>{{.DiscLabel}}</dd>
     <dt>Device</dt><dd>{{.Manifest.Disc.Device}}</dd>
     <dt>Type</dt><dd>{{.Manifest.Disc.Type}}</dd>
+    {{with .FeatureDuration}}<dt>Main feature</dt><dd>{{.}}</dd>{{end}}
     {{if and (eq .Manifest.Disc.Type "cd") .Manifest.Disc.MBDiscID}}<dt>MusicBrainz disc ID</dt><dd><code>{{.Manifest.Disc.MBDiscID}}</code></dd>{{end}}
     <dt>Status</dt><dd>{{template "status-badge" .Manifest.Status}}</dd>
   </dl>
@@ -56,7 +57,9 @@
     <li class="candidate{{if eq $i 0}} candidate-top{{end}}">
       {{if eq $.Manifest.Disc.Type "bluray"}}
         {{with $c.Candidate.CoverArtURL}}<img class="cover-candidate" src="{{.}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{end}}
-        <strong>{{$c.Candidate.Title}}</strong> ({{$c.Candidate.Year}}) — score {{printf "%.2f" $c.Candidate.Score}} — TMDB {{$c.Candidate.TMDBID}}
+        <strong>{{$c.Candidate.Title}}</strong> ({{$c.Candidate.Year}}) — score {{printf "%.2f" $c.Candidate.Score}} — <a href="https://www.themoviedb.org/movie/{{$c.Candidate.TMDBID}}" rel="noreferrer">TMDB {{$c.Candidate.TMDBID}}</a>
+        {{if $c.Details}}<br><small>{{$c.Details}}</small>{{end}}
+        {{with $c.Overview}}<br><small class="overview">{{.}}</small>{{end}}
       {{else}}
         {{with $c.Candidate.CoverArtURL}}<img class="cover-candidate" src="{{.}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{end}}
         <strong>{{$c.Candidate.Artist}} — {{$c.Candidate.Album}}</strong>{{if $c.Candidate.Year}} ({{$c.Candidate.Year}}){{end}} — release {{$c.Candidate.MBReleaseID}}

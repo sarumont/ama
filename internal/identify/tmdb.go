@@ -105,6 +105,8 @@ type Candidate struct {
 	// Year is the year component of release_date, or 0 when TMDB has no usable
 	// release date.
 	Year int
+	// ReleaseDate is TMDB's release_date ("YYYY-MM-DD"), or empty.
+	ReleaseDate string
 	// Overview is TMDB's synopsis, shown in the confirmation UI.
 	Overview string
 	// PosterPath is the poster's path relative to TMDB's image base (for
@@ -207,6 +209,7 @@ func (c *Client) search(ctx context.Context, title string, year int) ([]Candidat
 				Title:         r.Title,
 				OriginalTitle: r.OriginalTitle,
 				Year:          releaseYear(r.ReleaseDate),
+				ReleaseDate:   r.ReleaseDate,
 				Overview:      r.Overview,
 				PosterPath:    r.PosterPath,
 				Popularity:    r.Popularity,
@@ -235,6 +238,21 @@ func (c *Client) IMDBID(ctx context.Context, tmdbID int) (string, error) {
 		return "", err
 	}
 	return body.IMDBID, nil
+}
+
+// movieResponse is the subset of /movie/{id} AMA reads.
+type movieResponse struct {
+	Runtime int `json:"runtime"`
+}
+
+// Runtime looks up a movie's runtime in minutes, which search results do not
+// include. Zero means TMDB has no runtime for it.
+func (c *Client) Runtime(ctx context.Context, tmdbID int) (int, error) {
+	var body movieResponse
+	if err := c.get(ctx, "/movie/"+strconv.Itoa(tmdbID), nil, &body); err != nil {
+		return 0, err
+	}
+	return body.Runtime, nil
 }
 
 // get performs an authenticated GET and decodes the JSON body into out.

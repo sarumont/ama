@@ -266,6 +266,9 @@ type confirmViewData struct {
 	Candidates  []candidateView
 	Confidence  string // formatted percentage, "" if Identification.Confidence is unset
 	ConfirmedAt string // formatted timestamp, "" if unset
+	// FeatureDuration is the Blu-ray main feature's duration from title info,
+	// read before confirmation; "" while unknown.
+	FeatureDuration string
 	// Locked is true once the manifest is in a terminal state (complete or
 	// error) — see trackRow.Locked/subtitleRow.Locked for why.
 	Locked    bool
@@ -276,11 +279,23 @@ type confirmViewData struct {
 type candidateView struct {
 	manifest.Candidate
 	Details string
+	// Overview is a Blu-ray candidate's TMDB synopsis, truncated for display.
+	Overview string
 }
 
-func candidateViews(candidates []manifest.Candidate) []candidateView {
+// maxOverviewRunes bounds a candidate's synopsis on the confirm page.
+const maxOverviewRunes = 280
+
+// candidateViews builds the confirm page's candidate list. featureSeconds is
+// the disc's main feature duration (Disc.FeatureDurationSeconds), which a
+// Blu-ray candidate's runtime is compared against; 0 when unknown.
+func candidateViews(candidates []manifest.Candidate, featureSeconds int) []candidateView {
 	views := make([]candidateView, len(candidates))
 	for i, candidate := range candidates {
+		if candidate.TMDBID != 0 {
+			views[i] = bluRayCandidateView(candidate, featureSeconds)
+			continue
+		}
 		label := candidate.Label
 		if candidate.CatalogNumber != "" {
 			label = joinNonEmpty(" ", label, "("+candidate.CatalogNumber+")")
@@ -306,6 +321,46 @@ func candidateViews(candidates []manifest.Candidate) []candidateView {
 		}
 	}
 	return views
+}
+
+// bluRayCandidateView is candidateViews for one TMDB candidate: original
+// title (when it differs), release date, and runtime with its difference from
+// the disc's feature, which is what best tells a remake or same-name title
+// apart.
+func bluRayCandidateView(c manifest.Candidate, featureSeconds int) candidateView {
+	originalTitle := ""
+	if c.OriginalTitle != c.Title {
+		originalTitle = c.OriginalTitle
+	}
+	runtime := ""
+	if c.RuntimeMinutes > 0 {
+		runtime = fmt.Sprintf("%d min", c.RuntimeMinutes)
+		if featureSeconds > 0 {
+			disc := (featureSeconds + 30) / 60
+			switch delta := disc - c.RuntimeMinutes; {
+			case delta > 0:
+				runtime += fmt.Sprintf(" (disc feature %d min longer)", delta)
+			case delta < 0:
+				runtime += fmt.Sprintf(" (disc feature %d min shorter)", -delta)
+			default:
+				runtime += " (matches disc feature)"
+			}
+		}
+	}
+	return candidateView{
+		Candidate: c,
+		Details:   joinNonEmpty(" · ", originalTitle, c.Date, runtime),
+		Overview:  truncateRunes(c.Overview, maxOverviewRunes),
+	}
+}
+
+// truncateRunes shortens s to at most n runes, ending in "…" when cut.
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return strings.TrimSpace(string(r[:n-1])) + "…"
 }
 
 // trackRow is confirm.html's per-track view. manifest.Track carries pointer
@@ -418,17 +473,21 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 func (s *Server) buildConfirmViewData(r *http.Request, entry manifestEntry) confirmViewData {
 	m := entry.Manifest
 	locked := isLocked(m)
-	return confirmViewData{
+	v := confirmViewData{
 		CurrentPath: r.URL.Path,
 		Manifest:    m,
 		DiscLabel:   discLabel(m),
-		Candidates:  candidateViews(m.Identification.Candidates),
+		Candidates:  candidateViews(m.Identification.Candidates, m.Disc.FeatureDurationSeconds),
 		Confidence:  formatConfidence(m.Identification.Confidence),
 		ConfirmedAt: formatTime(m.Identification.ConfirmedAt),
 		Locked:      locked,
 		Tracks:      trackRows(m.Tracks, m.ID, locked),
 		Subtitles:   subtitleRows(m.Subtitles, m.ID, locked),
 	}
+	if secs := m.Disc.FeatureDurationSeconds; secs > 0 {
+		v.FeatureDuration = humanDuration(secs)
+	}
+	return v
 }
 
 // isLocked reports whether m is in a terminal state (complete or error) —

@@ -2,5 +2,6 @@
 makemkvcon
 -r
 --cache=1024
+--minlength=0
 info
 dev:/dev/sr0

@@ -20,8 +20,8 @@ import (
 )
 
 // ripBluRay drives docs/ARCHITECTURE.md's Blu-ray flow end to end: read
-// BDMV metadata, rank TMDB candidates, wait for (or auto-apply) confirmation,
-// rip, classify, analyze/OCR/mux subtitles on the main feature, notify
+// BDMV metadata, rank TMDB candidates, read and classify titles, wait for (or
+// auto-apply) confirmation, rip, analyze/OCR/mux subtitles on the main feature, notify
 // Radarr, eject.
 func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.MountedDisc) {
 	root := d.cfg.Output.Movies
@@ -71,10 +71,45 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		}
 	}
 	top := identify.TopN(ranked, 3)
+	runtimes := d.tmdbRuntimes(ctx, top)
 
+	// Candidates are recorded before title info is read, so they survive an
+	// Info failure.
 	err := manifest.Update(path, func(mm *manifest.Manifest) error {
-		mm.Identification.Candidates = candidatesToManifest(top)
-		if len(top) > 0 && identify.ShouldAutoConfirm(ranked, d.cfg.TMDB.AutoConfirmThreshold) {
+		mm.Identification.Candidates = candidatesToManifest(top, runtimes)
+		return nil
+	})
+	if err != nil {
+		recordError(path, d.log, "recording identification candidates", err)
+		return
+	}
+
+	// Titles are read before confirmation so the confirm page can compare
+	// each candidate's runtime with the disc's main feature.
+	source := "dev:" + device
+	allTracks, err := d.bluray.Info(ctx, source)
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		recordError(path, d.log, "reading title info", err)
+		return
+	}
+	classifications := bluray.Classify(allTracks, d.cfg.MakeMKV.MinTrackDuration)
+	classByIndex := make(map[int]bluray.Classification, len(classifications))
+	var featureSeconds int
+	for _, c := range classifications {
+		classByIndex[c.Track.Index] = c
+		if c.Role == bluray.RoleFeature {
+			featureSeconds = c.Track.DurationSeconds
+		}
+	}
+
+	err = manifest.Update(path, func(mm *manifest.Manifest) error {
+		mm.Disc.FeatureDurationSeconds = featureSeconds
+		// The user may have confirmed from the web UI while title info was
+		// being read; that choice wins over auto-confirmation.
+		if len(top) > 0 && !mm.Identification.Confirmed && identify.ShouldAutoConfirm(ranked, d.cfg.TMDB.AutoConfirmThreshold) {
 			best := top[0]
 			tmdbID := best.TMDBID
 			mm.Identification.TMDBID = &tmdbID
@@ -98,7 +133,7 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		return nil
 	})
 	if err != nil {
-		recordError(path, d.log, "recording identification candidates", err)
+		recordError(path, d.log, "recording identification", err)
 		return
 	}
 
@@ -127,18 +162,6 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	}
 	defer func() { d.bluray.OnProgress = nil }()
 
-	source := "dev:" + device
-	allTracks, err := d.bluray.Info(ctx, source)
-	if err != nil {
-		recordError(path, d.log, "reading title info", err)
-		return
-	}
-	classifications := bluray.Classify(allTracks, d.cfg.MakeMKV.MinTrackDuration)
-	classByIndex := make(map[int]bluray.Classification, len(classifications))
-	for _, c := range classifications {
-		classByIndex[c.Track.Index] = c
-	}
-
 	if err := manifest.SetStatus(path, manifest.StatusRipping); err != nil {
 		d.log.Error("setting status to ripping", "path", path, "err", err)
 	}
@@ -162,6 +185,26 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	// indices, so it cannot be looked up with Rip()'s directly; ripToSource
 	// reverses the compaction. See ripToSourceIndex's doc comment.
 	ripToSource := ripToSourceIndex(allTracks, d.cfg.MakeMKV.MinTrackDuration)
+
+	// Title info was read before confirmation, and an eject does not stop the
+	// pipeline, so a disc swapped since then would be ripped under the old
+	// disc's roles. Its titles' durations will not match; stop instead.
+	infoSeconds := make(map[int]int, len(allTracks))
+	for _, t := range allTracks {
+		infoSeconds[t.Index] = t.DurationSeconds
+	}
+	for _, t := range rippedTracks {
+		sourceIndex, ok := ripToSource[t.Index]
+		if !ok {
+			continue
+		}
+		if diff := t.DurationSeconds - infoSeconds[sourceIndex]; diff < -2 || diff > 2 {
+			recordError(path, d.log, "matching ripped titles to title info",
+				fmt.Errorf("title %d runs %ds, title info said %ds; was the disc changed after insertion?",
+					sourceIndex, t.DurationSeconds, infoSeconds[sourceIndex]))
+			return
+		}
+	}
 
 	var manifestTracks []manifest.Track
 	var mainFeaturePath, mainFeatureRel string
@@ -490,15 +533,38 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 	d.ejectIfConfigured(ctx, device)
 }
 
-func candidatesToManifest(ranked []identify.RankedCandidate) []manifest.Candidate {
+// tmdbRuntimes looks up each candidate's runtime, keyed by TMDB id. Runtime
+// only helps the user tell candidates apart, so the first failure is logged
+// and stops the remaining lookups: a rate limit must not be added to, and a
+// slow or failing TMDB must not hold up the confirm page.
+func (d *daemon) tmdbRuntimes(ctx context.Context, candidates []identify.RankedCandidate) map[int]int {
+	runtimes := make(map[int]int, len(candidates))
+	for _, c := range candidates {
+		runtime, err := d.tmdb.Runtime(ctx, c.TMDBID)
+		if err != nil {
+			d.log.Warn("tmdb runtime lookup failed; skipping the rest", "tmdb_id", c.TMDBID, "err", err)
+			break
+		}
+		runtimes[c.TMDBID] = runtime
+	}
+	return runtimes
+}
+
+// candidatesToManifest maps ranked TMDB candidates to manifest candidates,
+// taking runtimes (minutes, keyed by TMDB id) from tmdbRuntimes.
+func candidatesToManifest(ranked []identify.RankedCandidate, runtimes map[int]int) []manifest.Candidate {
 	out := make([]manifest.Candidate, 0, len(ranked))
 	for _, r := range ranked {
 		out = append(out, manifest.Candidate{
-			TMDBID:      r.TMDBID,
-			Title:       r.Title,
-			Year:        r.Year,
-			CoverArtURL: identify.PosterURL(r.PosterPath),
-			Score:       r.Score,
+			TMDBID:         r.TMDBID,
+			Title:          r.Title,
+			OriginalTitle:  r.OriginalTitle,
+			Overview:       r.Overview,
+			RuntimeMinutes: runtimes[r.TMDBID],
+			Date:           r.ReleaseDate,
+			Year:           r.Year,
+			CoverArtURL:    identify.PosterURL(r.PosterPath),
+			Score:          r.Score,
 		})
 	}
 	return out

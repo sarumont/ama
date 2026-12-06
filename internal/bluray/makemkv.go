@@ -236,6 +236,11 @@ func (c *Client) CheckTools(ctx context.Context) error {
 // MinLengthSeconds. source is a makemkvcon source specifier such as "disc:0"
 // or "dev:/dev/sr0".
 //
+// --minlength=0 overrides makemkvcon's own minimum title length setting
+// (120s by default), which would otherwise apply. It also keeps Info's
+// title list complete for ripToSourceIndex, which rebuilds Rip's numbering
+// from it.
+//
 // min_track_duration is deliberately not passed here: internal/bluray/titles.go
 // classifies tracks by duration and, per docs/CLAUDE.md's rule order, a
 // commentary-flagged title shorter than the floor is still a "commentary" —
@@ -244,7 +249,7 @@ func (c *Client) CheckTools(ctx context.Context) error {
 // unreachable and silently drop the title instead. Classify owns the floor;
 // this call reports everything and lets it decide.
 func (c *Client) Info(ctx context.Context, source string) ([]Track, error) {
-	tracks, _, err := c.run(ctx, "-r", "--cache=1024", "info", source)
+	tracks, _, err := c.run(ctx, "-r", "--cache=1024", "--minlength=0", "info", source)
 	return tracks, err
 }
 

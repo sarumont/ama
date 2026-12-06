@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -91,6 +92,9 @@ type fakeMakeMKV struct {
 	fixtures *testutil.FixtureRunner
 	tempRoot string
 	stages   *stageRecorder
+	// onInfo, if set, runs when makemkvcon info is invoked; a non-nil error
+	// is returned in place of the recorded output.
+	onInfo func() error
 }
 
 var outputFileRecord = regexp.MustCompile(`^TINFO:\d+,27,0,"(.+)"$`)
@@ -108,6 +112,11 @@ func (f *fakeMakeMKV) Run(ctx context.Context, name string, onLine func([]byte) 
 		stage = "makemkvcon mkv"
 	}
 	f.stages.observe(stage)
+	if staging == "" && f.onInfo != nil {
+		if err := f.onInfo(); err != nil {
+			return err
+		}
+	}
 
 	stdout, err := f.fixtures.Run(ctx, name, key...)
 	for _, line := range bytes.Split(bytes.TrimSuffix(stdout, []byte("\n")), []byte("\n")) {
@@ -168,11 +177,21 @@ func (f *fakeSubtitleTools) Run(_ context.Context, name string, args ...string) 
 
 // newTMDBServer answers /search/movie with two candidates, Iron Man 3 an
 // exact match for the disc label, or 503 for every request when down.
-func newTMDBServer(t *testing.T, down bool, calls *atomic.Int32) *httptest.Server {
+// /movie/{id} gives a 130-minute runtime, or 429 when runtimeLimited.
+func newTMDBServer(t *testing.T, down, runtimeLimited bool, calls, movieCalls *atomic.Int32) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if down {
 			http.Error(w, `{"status_code": 0, "status_message": "down"}`, http.StatusServiceUnavailable)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/movie/") {
+			movieCalls.Add(1)
+			if runtimeLimited {
+				http.Error(w, `{"status_code": 25, "status_message": "rate limited"}`, http.StatusTooManyRequests)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"runtime": 130}`)
 			return
 		}
 		if r.URL.Path != "/search/movie" {
@@ -293,21 +312,7 @@ func confirmViaManifest(t *testing.T, ctx context.Context, root string, c confir
 		paths, _ := filepath.Glob(filepath.Join(root, "*", "*.manifest.json"))
 		if len(paths) == 1 {
 			if m, err := manifest.Read(paths[0]); err == nil && m.Status == manifest.StatusPendingConfirmation {
-				err := manifest.Update(paths[0], func(mm *manifest.Manifest) error {
-					mm.Identification.Title = c.title
-					mm.Identification.Year = c.year
-					if c.tmdbID != 0 {
-						id := c.tmdbID
-						mm.Identification.TMDBID = &id
-					}
-					mm.Identification.Confirmed = true
-					now := time.Now().UTC()
-					mm.Identification.ConfirmedAt = &now
-					mm.Identification.ConfirmedBy = "user"
-					mm.Status = manifest.StatusRipping
-					return nil
-				})
-				if err != nil {
+				if err := applyConfirmation(paths[0], c); err != nil {
 					t.Fatalf("confirming: %v", err)
 				}
 				return
@@ -321,6 +326,24 @@ func confirmViaManifest(t *testing.T, ctx context.Context, root string, c confir
 	}
 }
 
+// applyConfirmation writes c to the manifest at path as a user confirmation.
+func applyConfirmation(path string, c confirmation) error {
+	return manifest.Update(path, func(mm *manifest.Manifest) error {
+		mm.Identification.Title = c.title
+		mm.Identification.Year = c.year
+		if c.tmdbID != 0 {
+			id := c.tmdbID
+			mm.Identification.TMDBID = &id
+		}
+		mm.Identification.Confirmed = true
+		now := time.Now().UTC()
+		mm.Identification.ConfirmedAt = &now
+		mm.Identification.ConfirmedBy = "user"
+		mm.Status = manifest.StatusRipping
+		return nil
+	})
+}
+
 type wantTrack struct {
 	role  manifest.Role
 	index int
@@ -331,7 +354,7 @@ type wantTrack struct {
 // until finish: notifyRadarr runs without a status of its own.
 var (
 	stagesFullRip = []string{
-		"makemkvcon info:ripping",
+		"makemkvcon info:identifying",
 		"makemkvcon mkv:ripping",
 		"ffprobe:analyzing",
 		"ffmpeg:pending_ocr",
@@ -361,9 +384,15 @@ func TestRipBluRayPipeline(t *testing.T) {
 		fixture   string
 		discTitle string // BDMV META/DL title; "" for a disc with none
 		tmdbDown  bool
-		threshold *float64
-		confirm   *confirmation // nil: expect auto-confirmation
-		failAdd   bool
+		// runtimeLimited answers TMDB /movie/{id} with 429.
+		runtimeLimited bool
+		threshold      *float64
+		confirm        *confirmation // nil: expect auto-confirmation
+		// confirmDuringInfo applies confirm while title info is read, before
+		// the pipeline asks for confirmation.
+		confirmDuringInfo bool
+		failInfo          bool
+		failAdd           bool
 
 		wantStatus    manifest.Status
 		wantStages    []string
@@ -404,6 +433,34 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantRadarr:    radarrAddAndScan,
 			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
 			wantProcessed: true,
+		},
+		{
+			name:              "user confirm during title info beats auto-confirm",
+			fixture:           "standard",
+			discTitle:         "Iron Man 3",
+			threshold:         &autoConfirm,
+			confirm:           ironMan3,
+			confirmDuringInfo: true,
+			wantStatus:        manifest.StatusComplete,
+			wantStages:        stagesFullRip,
+			wantTracks:        tracksStandard,
+			wantDir:           ironMan3Dir,
+			wantTMDB:          true,
+			wantRadarr:        radarrAddAndScan,
+			wantArr:           &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed:     true,
+		},
+		{
+			// Candidates are recorded before title info, so they survive.
+			name:       "title info failure keeps candidates",
+			fixture:    "empty",
+			discTitle:  "Iron Man 3",
+			threshold:  &autoConfirm,
+			failInfo:   true,
+			wantStatus: manifest.StatusError,
+			wantStages: []string{"makemkvcon info:identifying"},
+			wantErrors: []string{"reading title info"},
+			wantTMDB:   true,
 		},
 		{
 			// Every ReadDiscInfo failure wraps bluray.ErrNoMetadata today, so a
@@ -447,11 +504,40 @@ func TestRipBluRayPipeline(t *testing.T) {
 			discTitle:   "Iron Man 3",
 			threshold:   &autoConfirm,
 			wantStatus:  manifest.StatusError,
-			wantStages:  []string{"makemkvcon info:ripping", "makemkvcon mkv:ripping"},
+			wantStages:  []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
 			wantErrors:  []string{"ripping: makemkvcon: 1 titles saved, 1 failed"},
 			wantDir:     ironMan3Dir,
 			wantTMDB:    true,
 			wantStaging: true,
+		},
+		{
+			// Title info is read at insertion; a different disc by rip time
+			// must not be ripped under the first disc's roles.
+			name:       "disc swapped after title info",
+			fixture:    "swapped",
+			discTitle:  "Iron Man 3",
+			confirm:    ironMan3,
+			wantStatus: manifest.StatusError,
+			wantStages: []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
+			wantErrors: []string{"matching ripped titles to title info: title 0 runs 7121s, title info said 7807s"},
+			wantDir:    ironMan3Dir,
+			wantTMDB:   true,
+		},
+		{
+			// The first failed runtime lookup stops the rest; the rip goes on.
+			name:           "TMDB runtime rate limited",
+			fixture:        "standard",
+			discTitle:      "Iron Man 3",
+			runtimeLimited: true,
+			threshold:      &autoConfirm,
+			wantStatus:     manifest.StatusComplete,
+			wantStages:     stagesFullRip,
+			wantTracks:     tracksStandard,
+			wantDir:        ironMan3Dir,
+			wantTMDB:       true,
+			wantRadarr:     radarrAddAndScan,
+			wantArr:        &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed:  true,
 		},
 		{
 			name:         "no feature (nothing ripped)",
@@ -459,7 +545,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			discTitle:    "Iron Man 3",
 			threshold:    &autoConfirm,
 			wantStatus:   manifest.StatusComplete,
-			wantStages:   []string{"makemkvcon info:ripping", "makemkvcon mkv:ripping", "radarr add:analyzing"},
+			wantStages:   []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping", "radarr add:analyzing"},
 			wantWarnings: []string{"no main feature was ripped; skipping subtitle analysis"},
 			wantDir:      ironMan3Dir,
 			wantTMDB:     true,
@@ -526,8 +612,8 @@ func TestRipBluRayPipeline(t *testing.T) {
 
 			movies, temp := t.TempDir(), t.TempDir()
 			stages := &stageRecorder{t: t, root: movies}
-			var tmdbCalls atomic.Int32
-			tmdbSrv := newTMDBServer(t, tt.tmdbDown, &tmdbCalls)
+			var tmdbCalls, movieCalls atomic.Int32
+			tmdbSrv := newTMDBServer(t, tt.tmdbDown, tt.runtimeLimited, &tmdbCalls, &movieCalls)
 			radarrSrv := newRadarrServer(t, tt.failAdd, stages)
 
 			cfg := config.Default()
@@ -538,15 +624,25 @@ func TestRipBluRayPipeline(t *testing.T) {
 
 			log := newTestLogger()
 			tools := &fakeSubtitleTools{stages: stages}
+			makemkv := &fakeMakeMKV{
+				fixtures: testutil.NewFixtureRunner(nonFatalTB{t}, filepath.Join("testdata", "bluray", tt.fixture)),
+				tempRoot: temp,
+				stages:   stages,
+			}
+			switch {
+			case tt.failInfo:
+				makemkv.onInfo = func() error { return errors.New("makemkvcon: drive read error") }
+			case tt.confirmDuringInfo:
+				makemkv.onInfo = func() error {
+					_, path := findManifest(t, movies)
+					return applyConfirmation(path, *tt.confirm)
+				}
+			}
 			d := &daemon{
 				cfg: cfg,
 				log: log,
 				bluray: &bluray.Client{
-					Runner: &fakeMakeMKV{
-						fixtures: testutil.NewFixtureRunner(nonFatalTB{t}, filepath.Join("testdata", "bluray", tt.fixture)),
-						tempRoot: temp,
-						stages:   stages,
-					},
+					Runner:           makemkv,
 					MinLengthSeconds: cfg.MakeMKV.MinTrackDuration,
 					Log:              log,
 				},
@@ -571,7 +667,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			// Registered after the TempDirs, so it runs before their removal:
 			// a test that fails early still stops the pipeline first.
 			t.Cleanup(func() { cancel(); <-done })
-			if tt.confirm != nil {
+			if tt.confirm != nil && !tt.confirmDuringInfo {
 				confirmViaManifest(t, ctx, movies, *tt.confirm)
 			}
 			select {
@@ -581,7 +677,11 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 
 			m, path := findManifest(t, movies)
-			dir := filepath.Join(movies, tt.wantDir)
+			wantDir := tt.wantDir
+			if wantDir == "" {
+				wantDir = m.ID // never confirmed, so never relocated
+			}
+			dir := filepath.Join(movies, wantDir)
 			if got := filepath.Dir(path); got != dir {
 				t.Errorf("manifest dir = %q, want %q", got, dir)
 			}
@@ -598,11 +698,33 @@ func TestRipBluRayPipeline(t *testing.T) {
 				t.Errorf("TMDB queried = %v, want %v", got, tt.wantTMDB)
 			}
 			wantConfirmedBy := "auto"
-			if tt.confirm != nil {
+			switch {
+			case tt.confirm != nil:
 				wantConfirmedBy = "user"
+			case tt.failInfo:
+				wantConfirmedBy = ""
+				if len(m.Identification.Candidates) == 0 {
+					t.Error("candidates not recorded before title info failed")
+				}
 			}
 			if m.Identification.ConfirmedBy != wantConfirmedBy {
 				t.Errorf("confirmed_by = %q, want %q", m.Identification.ConfirmedBy, wantConfirmedBy)
+			}
+			// Title info and TMDB runtimes are recorded before confirmation.
+			if tt.fixture == "standard" && m.Disc.FeatureDurationSeconds != 7807 {
+				t.Errorf("feature_duration_seconds = %d, want 7807", m.Disc.FeatureDurationSeconds)
+			}
+			wantRuntime := 130
+			if tt.runtimeLimited {
+				wantRuntime = 0
+				if n := movieCalls.Load(); n != 1 {
+					t.Errorf("TMDB /movie calls = %d, want 1 (stop at the first failure)", n)
+				}
+			}
+			for _, c := range m.Identification.Candidates {
+				if c.RuntimeMinutes != wantRuntime {
+					t.Errorf("candidate %d runtime_minutes = %d, want %d", c.TMDBID, c.RuntimeMinutes, wantRuntime)
+				}
 			}
 			if id := m.Identification.TMDBID; wantConfirmedBy == "auto" && id != nil && *id == ironMan3ID {
 				if want := "https://image.tmdb.org/t/p/w185/im3.jpg"; m.Identification.CoverArtURL != want {
