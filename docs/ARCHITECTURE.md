@@ -80,13 +80,16 @@ ama/
 4. identify/tmdb.go: search TMDB
    → ranked candidates (title, year, poster, TMDB ID)
    → runtime for each of the top 3 (/movie/{id})
-   → bluray/makemkv.go reads title info now, so the main feature's
-     duration is on the manifest for comparison before confirmation
+   → bluray/makemkv.go: read title info, and bluray/titles.go: classify
+     tracks (both reused for the rip), so the main feature's duration is
+     on the manifest for comparison before confirmation
 5. web/confirm.html: present top 3 to user
    → user selects or searches manually
    → confirmed TMDB ID written to manifest
 6. bluray/makemkv.go: rip all titles above minimum duration
-7. bluray/titles.go: classify tracks
+   → a title whose duration no longer matches the title info (disc
+     swapped after insertion) stops the rip with an error
+7. track classification from step 4 applied:
    → longest track = main feature
    → tracks within 10% of main = alternate cuts (flag for review)
    → tracks with commentary audio = flagged

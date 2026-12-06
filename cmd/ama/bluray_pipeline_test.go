@@ -177,7 +177,8 @@ func (f *fakeSubtitleTools) Run(_ context.Context, name string, args ...string) 
 
 // newTMDBServer answers /search/movie with two candidates, Iron Man 3 an
 // exact match for the disc label, or 503 for every request when down.
-func newTMDBServer(t *testing.T, down bool, calls *atomic.Int32) *httptest.Server {
+// /movie/{id} gives a 130-minute runtime, or 429 when runtimeLimited.
+func newTMDBServer(t *testing.T, down, runtimeLimited bool, calls, movieCalls *atomic.Int32) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if down {
@@ -185,6 +186,11 @@ func newTMDBServer(t *testing.T, down bool, calls *atomic.Int32) *httptest.Serve
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/movie/") {
+			movieCalls.Add(1)
+			if runtimeLimited {
+				http.Error(w, `{"status_code": 25, "status_message": "rate limited"}`, http.StatusTooManyRequests)
+				return
+			}
 			_, _ = fmt.Fprint(w, `{"runtime": 130}`)
 			return
 		}
@@ -378,8 +384,10 @@ func TestRipBluRayPipeline(t *testing.T) {
 		fixture   string
 		discTitle string // BDMV META/DL title; "" for a disc with none
 		tmdbDown  bool
-		threshold *float64
-		confirm   *confirmation // nil: expect auto-confirmation
+		// runtimeLimited answers TMDB /movie/{id} with 429.
+		runtimeLimited bool
+		threshold      *float64
+		confirm        *confirmation // nil: expect auto-confirmation
 		// confirmDuringInfo applies confirm while title info is read, before
 		// the pipeline asks for confirmation.
 		confirmDuringInfo bool
@@ -503,6 +511,35 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantStaging: true,
 		},
 		{
+			// Title info is read at insertion; a different disc by rip time
+			// must not be ripped under the first disc's roles.
+			name:       "disc swapped after title info",
+			fixture:    "swapped",
+			discTitle:  "Iron Man 3",
+			confirm:    ironMan3,
+			wantStatus: manifest.StatusError,
+			wantStages: []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
+			wantErrors: []string{"matching ripped titles to title info: title 0 runs 7121s, title info said 7807s"},
+			wantDir:    ironMan3Dir,
+			wantTMDB:   true,
+		},
+		{
+			// The first failed runtime lookup stops the rest; the rip goes on.
+			name:           "TMDB runtime rate limited",
+			fixture:        "standard",
+			discTitle:      "Iron Man 3",
+			runtimeLimited: true,
+			threshold:      &autoConfirm,
+			wantStatus:     manifest.StatusComplete,
+			wantStages:     stagesFullRip,
+			wantTracks:     tracksStandard,
+			wantDir:        ironMan3Dir,
+			wantTMDB:       true,
+			wantRadarr:     radarrAddAndScan,
+			wantArr:        &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed:  true,
+		},
+		{
 			name:         "no feature (nothing ripped)",
 			fixture:      "empty",
 			discTitle:    "Iron Man 3",
@@ -575,8 +612,8 @@ func TestRipBluRayPipeline(t *testing.T) {
 
 			movies, temp := t.TempDir(), t.TempDir()
 			stages := &stageRecorder{t: t, root: movies}
-			var tmdbCalls atomic.Int32
-			tmdbSrv := newTMDBServer(t, tt.tmdbDown, &tmdbCalls)
+			var tmdbCalls, movieCalls atomic.Int32
+			tmdbSrv := newTMDBServer(t, tt.tmdbDown, tt.runtimeLimited, &tmdbCalls, &movieCalls)
 			radarrSrv := newRadarrServer(t, tt.failAdd, stages)
 
 			cfg := config.Default()
@@ -677,9 +714,16 @@ func TestRipBluRayPipeline(t *testing.T) {
 			if tt.fixture == "standard" && m.Disc.FeatureDurationSeconds != 7807 {
 				t.Errorf("feature_duration_seconds = %d, want 7807", m.Disc.FeatureDurationSeconds)
 			}
+			wantRuntime := 130
+			if tt.runtimeLimited {
+				wantRuntime = 0
+				if n := movieCalls.Load(); n != 1 {
+					t.Errorf("TMDB /movie calls = %d, want 1 (stop at the first failure)", n)
+				}
+			}
 			for _, c := range m.Identification.Candidates {
-				if c.RuntimeMinutes != 130 {
-					t.Errorf("candidate %d runtime_minutes = %d, want 130", c.TMDBID, c.RuntimeMinutes)
+				if c.RuntimeMinutes != wantRuntime {
+					t.Errorf("candidate %d runtime_minutes = %d, want %d", c.TMDBID, c.RuntimeMinutes, wantRuntime)
 				}
 			}
 			if id := m.Identification.TMDBID; wantConfirmedBy == "auto" && id != nil && *id == ironMan3ID {

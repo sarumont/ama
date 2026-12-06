@@ -484,8 +484,8 @@ func (s *Server) buildConfirmViewData(r *http.Request, entry manifestEntry) conf
 		Tracks:      trackRows(m.Tracks, m.ID, locked),
 		Subtitles:   subtitleRows(m.Subtitles, m.ID, locked),
 	}
-	if s := m.Disc.FeatureDurationSeconds; s > 0 {
-		v.FeatureDuration = humanDuration(s)
+	if secs := m.Disc.FeatureDurationSeconds; secs > 0 {
+		v.FeatureDuration = humanDuration(secs)
 	}
 	return v
 }

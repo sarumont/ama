@@ -186,6 +186,26 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	// reverses the compaction. See ripToSourceIndex's doc comment.
 	ripToSource := ripToSourceIndex(allTracks, d.cfg.MakeMKV.MinTrackDuration)
 
+	// Title info was read before confirmation, and an eject does not stop the
+	// pipeline, so a disc swapped since then would be ripped under the old
+	// disc's roles. Its titles' durations will not match; stop instead.
+	infoSeconds := make(map[int]int, len(allTracks))
+	for _, t := range allTracks {
+		infoSeconds[t.Index] = t.DurationSeconds
+	}
+	for _, t := range rippedTracks {
+		sourceIndex, ok := ripToSource[t.Index]
+		if !ok {
+			continue
+		}
+		if diff := t.DurationSeconds - infoSeconds[sourceIndex]; diff < -2 || diff > 2 {
+			recordError(path, d.log, "matching ripped titles to title info",
+				fmt.Errorf("title %d runs %ds, title info said %ds; was the disc changed after insertion?",
+					sourceIndex, t.DurationSeconds, infoSeconds[sourceIndex]))
+			return
+		}
+	}
+
 	var manifestTracks []manifest.Track
 	var mainFeaturePath, mainFeatureRel string
 	rippedIndex := make(map[int]bool, len(rippedTracks))
