@@ -149,7 +149,7 @@ func TestClientInfoArgs(t *testing.T) {
 		{name: "nonzero minimum not passed", minLength: 60},
 		{name: "zero minimum not passed", minLength: 0},
 	}
-	want := []string{"-r", "--cache=1024", "info", "disc:0"}
+	want := []string{"-r", "--cache=1024", "--minlength=0", "info", "disc:0"}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
