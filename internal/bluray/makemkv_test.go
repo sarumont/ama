@@ -138,7 +138,7 @@ func TestClientInfo(t *testing.T) {
 }
 
 // TestClientInfoArgs guards the "Info always reports every title" rule: it
-// must never pass --minlength, regardless of MinLengthSeconds, so Classify
+// it always passes --minlength=0, never MinLengthSeconds, so Classify
 // (internal/bluray/titles.go) sees titles the floor would otherwise filter
 // out before it can apply the commentary-below-minimum precedence rule.
 func TestClientInfoArgs(t *testing.T) {
@@ -146,8 +146,8 @@ func TestClientInfoArgs(t *testing.T) {
 		name      string
 		minLength int
 	}{
-		{name: "nonzero minimum not passed", minLength: 60},
-		{name: "zero minimum not passed", minLength: 0},
+		{name: "nonzero minimum ignored", minLength: 60},
+		{name: "zero minimum", minLength: 0},
 	}
 	want := []string{"-r", "--cache=1024", "--minlength=0", "info", "disc:0"}
 
