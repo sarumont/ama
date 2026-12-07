@@ -136,6 +136,11 @@ failing: the startup log and a web UI banner name the missing tool, and a
 disc of that kind is recorded as an error in History and ejected (when
 `disc.eject_on_complete` is set) instead of being ripped.
 
+**MakeMKV license key.** Set `makemkv.key` (`AMA_MAKEMKV_KEY`) to a
+purchased MakeMKV key. AMA deliberately does not fetch or rotate MakeMKV's
+public beta key: if MakeMKV is giving you value, buy it. Without a valid key,
+Blu-ray rips fail once MakeMKV's evaluation period runs out.
+
 To build locally instead of pulling — e.g. to bundle extra Tesseract
 languages — run `docker build -t ama:latest .` and set `image: ama:latest` in
 your compose file.
