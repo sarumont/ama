@@ -65,7 +65,7 @@
         <strong>{{$c.Candidate.Artist}} — {{$c.Candidate.Album}}</strong>{{if $c.Candidate.Year}} ({{$c.Candidate.Year}}){{end}} — release {{$c.Candidate.MBReleaseID}}
         {{if $c.Details}}<br><small>{{$c.Details}}</small>{{end}}
       {{end}}
-      {{if or (not $.Locked) $.Manifest.Identification.Confirmed}}
+      {{if ne $.Manifest.Status "canceled"}}
       <form hx-post="/confirm/{{$.Manifest.ID}}" hx-target="body">
         {{if eq $.Manifest.Disc.Type "bluray"}}
           <input type="hidden" name="tmdb_id" value="{{$c.Candidate.TMDBID}}">
@@ -82,7 +82,7 @@
   <p class="pending">No candidates yet.</p>
   {{end}}
 
-  {{if or (not .Locked) .Manifest.Identification.Confirmed}}
+  {{if ne .Manifest.Status "canceled"}}
   <form class="manual-search" hx-post="/confirm/{{.Manifest.ID}}" hx-target="body">
     <label for="query">Not right? Search manually:</label>
     <input type="text" id="query" name="query" placeholder="Title, or artist / album">

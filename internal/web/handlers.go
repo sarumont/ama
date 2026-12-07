@@ -531,12 +531,13 @@ func isLocked(m *manifest.Manifest) bool {
 // Confirming identification itself (handleConfirmSubmit) can only ever apply
 // once, since it is what moves a manifest off identifying/pending_confirmation
 // in the first place; a repeat POST on a confirmed manifest is a no-op
-// regardless of status. A manifest that finished unconfirmed — an error
-// before confirmation, or a disc removed while pending (canceled) — is
-// locked: nothing will ever rip it, so confirming it is refused with 409.
+// regardless of status. A canceled manifest (e.g. disc removed while
+// pending) is refused with 409 instead: nothing will ever rip it. error is
+// not refused: ripBluRay keeps a rip that is still waiting at error after a
+// BDMV read failure.
 
-// msgConfirmLocked is handleConfirmSubmit's 409 body for a locked manifest.
-const msgConfirmLocked = "This rip is already finished; it can no longer be confirmed."
+// msgConfirmCanceled is handleConfirmSubmit's 409 body for a canceled rip.
+const msgConfirmCanceled = "This rip was canceled; it can no longer be confirmed."
 
 // errTrackNotFound and errSubtitleNotFound are returned by the mutators
 // passed to manifest.Update in handleTrackRole/handleSubtitleForced to
@@ -623,8 +624,8 @@ func (s *Server) handleConfirmSubmit(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusOK, "confirm.html", s.buildConfirmViewData(r, entry))
 		return
 	}
-	if isLocked(m) {
-		http.Error(w, msgConfirmLocked, http.StatusConflict)
+	if m.Status == manifest.StatusCanceled {
+		http.Error(w, msgConfirmCanceled, http.StatusConflict)
 		return
 	}
 
@@ -648,8 +649,8 @@ func (s *Server) handleConfirmSubmit(w http.ResponseWriter, r *http.Request) {
 		if mm.Identification.Confirmed {
 			return nil // became confirmed concurrently; no-op
 		}
-		if isLocked(mm) {
-			return errManifestLocked // finished (e.g. canceled) concurrently
+		if mm.Status == manifest.StatusCanceled {
+			return errManifestLocked // canceled concurrently
 		}
 		mutate(mm)
 		mm.Identification.Confirmed = true
@@ -664,7 +665,7 @@ func (s *Server) handleConfirmSubmit(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if errors.Is(err, errManifestLocked) {
-		http.Error(w, msgConfirmLocked, http.StatusConflict)
+		http.Error(w, msgConfirmCanceled, http.StatusConflict)
 		return
 	}
 	if err != nil {
