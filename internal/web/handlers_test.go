@@ -1231,3 +1231,25 @@ func TestHandleDeleteRipRejectsCrossOrigin(t *testing.T) {
 		}
 	}
 }
+
+// A canceled rip is finished: off the queue, listed in history, deletable.
+func TestCanceledRipIsFinished(t *testing.T) {
+	movies := t.TempDir()
+	m := manifest.New(manifest.DiscTypeBluRay, "/dev/sr0")
+	label := "Pulled Disc"
+	m.Disc.Label = &label
+	path := manifest.Path(movies, m)
+	if err := manifest.Write(path, m); err != nil {
+		t.Fatalf("writing manifest: %v", err)
+	}
+	if err := manifest.Cancel(path, "disc removed before confirmation"); err != nil {
+		t.Fatalf("canceling: %v", err)
+	}
+	srv := newHandlerTestServer(t, movies, t.TempDir())
+
+	mustContain(t, get(t, srv, "/api/queue").Body.String(), "No disc in the drive")
+	history := get(t, srv, "/history").Body.String()
+	mustContain(t, history, "badge-canceled")
+	mustContain(t, history, "disc removed before confirmation")
+	mustContain(t, get(t, srv, "/history/"+m.ID).Body.String(), "delete_confirmation")
+}

@@ -139,10 +139,13 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 
 	m, err = d.waitForConfirmation(ctx, path)
 	if err != nil {
-		if ctx.Err() != nil {
-			return
+		switch {
+		case ctx.Err() != nil:
+		case errors.Is(err, errDiscRemoved):
+			d.cancelRip(path, err.Error())
+		default:
+			recordError(path, d.log, "waiting for identification confirmation", err)
 		}
-		recordError(path, d.log, "waiting for identification confirmation", err)
 		return
 	}
 
@@ -456,10 +459,13 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 
 	m, err = d.waitForConfirmation(ctx, path)
 	if err != nil {
-		if ctx.Err() != nil {
-			return
+		switch {
+		case ctx.Err() != nil:
+		case errors.Is(err, errDiscRemoved):
+			d.cancelRip(path, err.Error())
+		default:
+			recordError(path, d.log, "waiting for identification confirmation", err)
 		}
-		recordError(path, d.log, "waiting for identification confirmation", err)
 		return
 	}
 

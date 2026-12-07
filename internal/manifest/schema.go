@@ -63,6 +63,9 @@ const (
 	StatusComplete Status = "complete"
 	// StatusError means one or more steps failed; see Manifest.Errors.
 	StatusError Status = "error"
+	// StatusCanceled means the rip was stopped before it finished; the
+	// reason is the last entry in Manifest.Warnings.
+	StatusCanceled Status = "canceled"
 )
 
 // DiscType distinguishes the two manifest variants.

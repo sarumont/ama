@@ -31,7 +31,7 @@
   <dt>Tracks</dt><dd><a href="/confirm/{{.ID}}">Tracks &amp; identification</a></dd>
 </dl>
 
-{{if or (eq .Status "complete") (eq .Status "error")}}
+{{if or (eq .Status "complete") (eq .Status "error") (eq .Status "canceled")}}
 <p><a class="button danger" href="/history/{{.ID}}/delete_confirmation">Delete rip&hellip;</a></p>
 {{end}}
 

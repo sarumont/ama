@@ -222,7 +222,7 @@ func (s *Server) handleQueuePanel(w http.ResponseWriter, _ *http.Request) {
 }
 
 // activeQueueView builds the queue view model. "Current" is whichever
-// manifest is not yet complete or errored; per docs/CLAUDE.md there is never
+// manifest is not yet finished (isLocked); per docs/CLAUDE.md there is never
 // more than one ("no background queue"), but if data on disk ever violates
 // that (e.g. a stale manifest left by a crash), the most recently detected
 // one wins rather than an arbitrary one.
@@ -235,7 +235,7 @@ func (s *Server) activeQueueView() (queueViewData, error) {
 	var active *manifest.Manifest
 	for _, e := range entries {
 		m := e.Manifest
-		if m.Status == manifest.StatusComplete || m.Status == manifest.StatusError {
+		if isLocked(m) {
 			continue
 		}
 		if active == nil || m.DetectedAt.After(active.DetectedAt) {
@@ -490,11 +490,15 @@ func (s *Server) buildConfirmViewData(r *http.Request, entry manifestEntry) conf
 	return v
 }
 
-// isLocked reports whether m is in a terminal state (complete or error) —
-// see handleTrackRole's doc comment for why #23 makes overrides read-only
-// from that point on.
+// isLocked reports whether m is in a terminal state (complete, error or
+// canceled) — see handleTrackRole's doc comment for why #23 makes overrides
+// read-only from that point on.
 func isLocked(m *manifest.Manifest) bool {
-	return m.Status == manifest.StatusComplete || m.Status == manifest.StatusError
+	switch m.Status {
+	case manifest.StatusComplete, manifest.StatusError, manifest.StatusCanceled:
+		return true
+	}
+	return false
 }
 
 // --- User actions (#23) ----------------------------------------------------
@@ -541,7 +545,7 @@ func isLocked(m *manifest.Manifest) bool {
 var (
 	errTrackNotFound    = errors.New("no track with that index")
 	errSubtitleNotFound = errors.New("no subtitle stream with that index")
-	errManifestLocked   = errors.New("manifest is complete or errored; overrides are locked")
+	errManifestLocked   = errors.New("manifest is finished; overrides are locked")
 )
 
 // validRoles is the set handleTrackRole accepts, per docs/MANIFEST.md's
@@ -817,7 +821,7 @@ func (s *Server) handleTrackRole(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(err, errManifestLocked):
-		http.Error(w, "cannot change role: this rip is already complete or errored", http.StatusConflict)
+		http.Error(w, "cannot change role: this rip is already finished", http.StatusConflict)
 		return
 	case errors.Is(err, errTrackNotFound):
 		http.Error(w, fmt.Sprintf("no track with index %d", index), http.StatusNotFound)
@@ -909,7 +913,7 @@ func (s *Server) handleSubtitleForced(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(err, errManifestLocked):
-		http.Error(w, "cannot change forced subtitle: this rip is already complete or errored", http.StatusConflict)
+		http.Error(w, "cannot change forced subtitle: this rip is already finished", http.StatusConflict)
 		return
 	case errors.Is(err, errSubtitleNotFound):
 		http.Error(w, fmt.Sprintf("no subtitle stream with index %d", streamIndex), http.StatusNotFound)
@@ -1072,7 +1076,7 @@ func (s *Server) handleHistoryDetail(w http.ResponseWriter, r *http.Request) {
 //   - after resolving symlinks it must lie strictly inside a configured root
 //     and must not be or contain any configured root;
 //   - it must not hold any other *.manifest.json (parseable or not);
-//   - the rip must be complete or error (isLocked), else 409;
+//   - the rip must be complete, error or canceled (isLocked), else 409;
 //   - the daemon must not be processing a disc — a manifest can read error
 //     while its pipeline is still writing — else 409. handleDelete holds the
 //     daemon's disc mutex (Options.DiscMu) for the whole deletion, so no
@@ -1179,7 +1183,7 @@ func (s *Server) lookupDeletable(r *http.Request, fail func(status int, msg stri
 		return manifestEntry{}, ripTarget{}, false
 	}
 	if !isLocked(entry.Manifest) {
-		fail(http.StatusConflict, fmt.Sprintf("This rip is still %s; only complete or errored rips can be deleted.", entry.Manifest.Status))
+		fail(http.StatusConflict, fmt.Sprintf("This rip is still %s; only finished rips can be deleted.", entry.Manifest.Status))
 		return manifestEntry{}, ripTarget{}, false
 	}
 	target, err := s.ripTarget(entry)
@@ -1318,7 +1322,7 @@ func historyTime(m *manifest.Manifest) time.Time {
 	return m.DetectedAt
 }
 
-// handleHistory renders "/history": every completed or errored manifest,
+// handleHistory renders "/history": every finished (isLocked) manifest,
 // newest first, capped at historyLimit.
 func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	entries, err := s.loadManifests()
@@ -1331,7 +1335,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	var finished []manifestEntry
 	for _, e := range entries {
 		switch e.Manifest.Status {
-		case manifest.StatusComplete, manifest.StatusError:
+		case manifest.StatusComplete, manifest.StatusError, manifest.StatusCanceled:
 			finished = append(finished, e)
 		}
 	}

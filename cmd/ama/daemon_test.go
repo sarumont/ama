@@ -98,6 +98,7 @@ func TestRelocateExistingByStatus(t *testing.T) {
 		wantReplace bool
 	}{
 		{manifest.StatusError, true},
+		{manifest.StatusCanceled, true},
 		{manifest.StatusComplete, false},
 		{manifest.StatusRipping, false},
 	}

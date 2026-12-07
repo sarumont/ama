@@ -23,7 +23,7 @@
   and "subtitle-row" named templates below, which the handlers also render
   standalone for that swap.
 
-  Once a manifest's status is complete or error, #23 locks role-override
+  Once a manifest's status is complete, error or canceled, #23 locks role-override
   and forced-subtitle edits (rejected 409 server-side — no precedent in
   this codebase for safely re-running the downstream remux/Radarr-scan
   steps an edit after handoff would imply) and these controls render as

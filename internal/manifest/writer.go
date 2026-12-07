@@ -262,6 +262,17 @@ func (m *Manifest) AddError(message string) {
 	m.Status = StatusError
 }
 
+// Cancel moves the manifest at path to StatusCanceled, recording reason as a
+// warning, as its own Update. Same calling rules as the package-level
+// AddError.
+func Cancel(path, reason string) error {
+	return Update(path, func(m *Manifest) error {
+		m.AddWarning(reason)
+		m.Status = StatusCanceled
+		return nil
+	})
+}
+
 // Path returns where m's manifest belongs under the library root: the rip
 // directory from Dir plus the shared base name, as documented in
 // docs/MANIFEST.md "Location".

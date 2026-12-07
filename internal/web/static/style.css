@@ -136,6 +136,10 @@ li.error {
   background: #dc2626;
 }
 
+.badge-canceled {
+  background: #57534e;
+}
+
 .badge-unknown {
   background: #6b7280;
 }
