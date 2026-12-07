@@ -175,7 +175,7 @@ left at its last value afterwards. It is advisory: only meaningful while
 | `pending_ocr` | PGS → SRT OCR conversion in progress |
 | `complete` | All steps finished successfully |
 | `error` | One or more errors; see `errors` array |
-| `canceled` | Stopped before finishing (e.g. disc removed before confirmation); the reason is the last entry in `warnings` |
+| `canceled` | Stopped before finishing (disc removed before confirmation, or canceled from the web UI); the reason is the last entry in `warnings` |
 
 `complete`, `error` and `canceled` are terminal. A re-rip of the same disc
 replaces an `error` or `canceled` rip at the same location, but never a

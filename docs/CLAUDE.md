@@ -114,7 +114,8 @@ Always write atomically (write to temp file, rename).
 - **Web UI is read-mostly** — the only user actions are: confirm disc ID,
   override title classification, manually set forced subtitle track, and
   delete a finished (complete/error/canceled) rip's directory after an explicit
-  confirmation (unblocks re-ripping that disc, #77)
+  confirmation (unblocks re-ripping that disc, #77), and cancel the rip in
+  progress after an explicit confirmation (#99)
 - **No background queue** — one disc at a time; the drive is the queue
 
 ## Testing

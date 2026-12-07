@@ -57,6 +57,9 @@ type daemon struct {
 	// manifest can read status error while its pipeline is still writing
 	// files (recordError does not stop the rip), so the two must not overlap.
 	disc *sync.Mutex
+	// active is the rip in progress, if any; see cancelActive.
+	activeMu sync.Mutex
+	active   *activeRip
 
 	web      *web.Server
 	detector *disc.Detector
@@ -88,7 +91,13 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	// The web server keeps the plain logger: it logs every request, and the
 	// queue page's HTMX status polling would otherwise flood a rip's log.
 	discMu := new(sync.Mutex)
-	webServer, err := web.New(web.Options{Config: cfg, Logger: log, DiscMu: discMu})
+	var d *daemon // CancelRip is only called once the server is started, after d is set
+	webServer, err := web.New(web.Options{
+		Config:    cfg,
+		Logger:    log,
+		DiscMu:    discMu,
+		CancelRip: func(id string) bool { return d.cancelActive(id) },
+	})
 	if err != nil {
 		return nil, fmt.Errorf("web: %w", err)
 	}
@@ -112,7 +121,7 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 			"device", cfg.Disc.Device)
 	}
 
-	d := &daemon{
+	d = &daemon{
 		cfg:              cfg,
 		disc:             discMu,
 		log:              log,
@@ -333,10 +342,19 @@ func (d *daemon) handleDisc(ctx context.Context, device string) {
 	}
 
 	switch mounted.Kind {
-	case disc.KindBluRay:
-		d.ripBluRay(ctx, device, mounted)
-	case disc.KindCD:
-		d.ripCD(ctx, device)
+	case disc.KindBluRay, disc.KindCD:
+		ripCtx, cancel := context.WithCancelCause(ctx)
+		d.setActive(&activeRip{cancel: cancel})
+		if mounted.Kind == disc.KindBluRay {
+			d.ripBluRay(ripCtx, device, mounted)
+		} else {
+			d.ripCD(ripCtx, device)
+		}
+		d.setActive(nil)
+		cancel(nil)
+		if errors.Is(context.Cause(ripCtx), errRipCanceled) {
+			d.ejectIfConfigured(ctx, device)
+		}
 	case disc.KindDVD:
 		d.log.Warn("DVD ripping is out of scope for v1, skipping", "device", device)
 		d.ejectIfConfigured(ctx, device)
@@ -445,6 +463,53 @@ func (d *daemon) markCanceled(path, reason string) {
 	d.log.Warn("rip canceled", "reason", reason, "path", path)
 	if err := manifest.Cancel(path, reason); err != nil {
 		d.log.Error("marking manifest canceled", "path", path, "err", err)
+	}
+}
+
+// errRipCanceled is the cancel cause of a rip canceled from the web UI.
+var errRipCanceled = errors.New("canceled from the web UI")
+
+// activeRip is the rip handleDisc is running. Its context is cancelled with
+// errRipCanceled by cancelActive, which kills makemkvcon/whipper.
+type activeRip struct {
+	id     string // manifest ID; "" until the ripper has written one
+	cancel context.CancelCauseFunc
+}
+
+func (d *daemon) setActive(r *activeRip) {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	d.active = r
+}
+
+// setActiveID records the active rip's manifest ID, so cancelActive cancels
+// only the rip the user asked to.
+func (d *daemon) setActiveID(id string) {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	if d.active != nil {
+		d.active.id = id
+	}
+}
+
+// cancelActive cancels the active rip if its manifest ID is id, reporting
+// whether it did. It is the web UI's Options.CancelRip.
+func (d *daemon) cancelActive(id string) bool {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	if d.active == nil || d.active.id == "" || d.active.id != id {
+		return false
+	}
+	d.active.cancel(errRipCanceled)
+	return true
+}
+
+// markIfCanceled marks the manifest at path canceled if ctx was cancelled by
+// cancelActive. Rippers defer it once their manifest exists; any error the
+// cancellation caused on the way out stays recorded alongside.
+func (d *daemon) markIfCanceled(ctx context.Context, path string) {
+	if errors.Is(context.Cause(ctx), errRipCanceled) {
+		d.cancelRip(path, errRipCanceled.Error())
 	}
 }
 

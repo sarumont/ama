@@ -48,6 +48,8 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		return
 	}
 	defer d.startRipLog(path)()
+	d.setActiveID(m.ID)
+	defer func() { d.markIfCanceled(ctx, path) }() // path follows relocate
 	d.log.Info("blu-ray disc detected", "device", device, "label", label, "manifest", path)
 
 	switch {
@@ -172,6 +174,10 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	stagingDir := filepath.Join(d.cfg.Output.Temp, m.ID)
 	rippedTracks, err := d.bluray.Rip(ctx, source, stagingDir)
 	if err != nil {
+		if errors.Is(context.Cause(ctx), errRipCanceled) {
+			// A canceled rip's partial titles are worthless.
+			_ = os.RemoveAll(stagingDir)
+		}
 		recordError(path, d.log, "ripping", err)
 		return
 	}
@@ -433,6 +439,8 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 		return
 	}
 	defer d.startRipLog(path)()
+	d.setActiveID(m.ID)
+	defer func() { d.markIfCanceled(ctx, path) }() // path follows relocate
 	d.log.Info("CD detected", "device", device, "manifest", path)
 
 	lookup, err := d.cd.Identify(ctx, device)

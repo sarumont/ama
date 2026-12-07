@@ -50,6 +50,12 @@
     <p class="progress-note">Running subtitle OCR{{if .OCRTotal}} — {{.OCRDone}}/{{.OCRTotal}} streams converted{{end}}.</p>
   {{end}}
 
+  <p>
+    <button type="button" class="danger" hx-post="/cancel/{{.ID}}"
+      hx-confirm="Cancel this rip? makemkvcon/whipper is stopped and the rip is marked canceled; it cannot be resumed."
+      hx-on::response-error="alert(event.detail.xhr.responseText)">Cancel rip</button>
+  </p>
+
   {{template "warnings" .}}
 {{else}}
   <p class="empty-state">No disc in the drive. Insert a Blu-ray or CD to get started.</p>
