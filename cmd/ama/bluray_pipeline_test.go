@@ -54,6 +54,9 @@ type stageRecorder struct {
 }
 
 func (r *stageRecorder) observe(stage string) {
+	if r == nil {
+		return
+	}
 	m, _ := findManifest(r.t, r.root)
 	r.mu.Lock()
 	defer r.mu.Unlock()

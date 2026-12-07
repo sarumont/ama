@@ -56,6 +56,11 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	}
 
 	path := manifest.Path(root, m)
+	if retry != nil {
+		// Over the errored manifest itself; relocate then moves it to its
+		// title's directory, refusing to replace a rip that is not errored.
+		path = retry.path
+	}
 	if err := manifest.Write(path, m); err != nil {
 		d.log.Error("writing initial manifest", "device", device, "err", err)
 		return
@@ -449,9 +454,15 @@ func (d *daemon) ripCD(ctx context.Context, device string, retry *retryOf) (id s
 		}
 		m.ID = retry.m.ID
 		m.Identification = retry.m.Identification
+		// Kept until Identify reads the drive's, so a mismatch below still
+		// records which disc this rip was.
+		m.Disc.MBDiscID = retry.m.Disc.MBDiscID
 	}
 
 	path := manifest.Path(root, m)
+	if retry != nil {
+		path = retry.path // see ripBluRay
+	}
 	if err := manifest.Write(path, m); err != nil {
 		d.log.Error("writing initial manifest", "device", device, "err", err)
 		return
@@ -466,7 +477,7 @@ func (d *daemon) ripCD(ctx context.Context, device string, retry *retryOf) (id s
 		return
 	}
 	// The disc ID is only known now, after this retry already replaced the
-	// errored manifest; a mismatch is recorded there, keeping its identity.
+	// errored manifest; a mismatch is recorded there.
 	if retry != nil && retry.m.Disc.MBDiscID != "" && lookup.DiscID != retry.m.Disc.MBDiscID {
 		recordError(path, d.log, "retrying", fmt.Errorf(
 			"the disc in the drive (disc id %s) is not this rip's disc (%s)", lookup.DiscID, retry.m.Disc.MBDiscID))

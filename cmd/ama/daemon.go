@@ -293,6 +293,19 @@ func (d *daemon) runPipeline(ctx context.Context) {
 			}
 			d.handleEvent(ctx, ev)
 		case r := <-d.retry:
+			// Drive events already queued happened first: a removal must
+			// clear driveRip before handleRetry checks it.
+			for pending := true; pending; {
+				select {
+				case ev, ok := <-events:
+					if !ok {
+						return
+					}
+					d.handleEvent(ctx, ev)
+				default:
+					pending = false
+				}
+			}
 			d.handleRetry(ctx, r)
 		}
 	}
