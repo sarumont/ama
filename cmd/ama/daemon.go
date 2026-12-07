@@ -61,6 +61,15 @@ type daemon struct {
 	activeMu sync.Mutex
 	active   *activeRip
 
+	// driveRip is the ID of the manifest the disc now in the drive last went
+	// through: set when handleDisc finishes, cleared on DiscRemoved. It is
+	// how a retry (#91) knows an errored rip's disc is still there.
+	driveMu  sync.Mutex
+	driveRip string
+	// retry carries the web UI's retry requests to the pipeline loop, so a
+	// retry runs there like an insertion, never beside one.
+	retry chan retryOf
+
 	web      *web.Server
 	detector *disc.Detector
 
@@ -90,17 +99,7 @@ type daemon struct {
 func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	// The web server keeps the plain logger: it logs every request, and the
 	// queue page's HTMX status polling would otherwise flood a rip's log.
-	discMu := new(sync.Mutex)
-	var d *daemon // CancelRip is only called once the server is started, after d is set
-	webServer, err := web.New(web.Options{
-		Config:    cfg,
-		Logger:    log,
-		DiscMu:    discMu,
-		CancelRip: func(id string) bool { return d.cancelActive(id) },
-	})
-	if err != nil {
-		return nil, fmt.Errorf("web: %w", err)
-	}
+	webLog := log
 
 	// Every client below logs through this wrapped logger, so their output
 	// lands in the active rip's log file too.
@@ -121,12 +120,12 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 			"device", cfg.Disc.Device)
 	}
 
-	d = &daemon{
+	d := &daemon{
 		cfg:              cfg,
-		disc:             discMu,
+		disc:             new(sync.Mutex),
+		retry:            make(chan retryOf, 1),
 		log:              log,
 		ripLog:           rl,
-		web:              webServer,
 		detector:         disc.New(cfg.Disc.Device, time.Duration(cfg.Disc.PollInterval)*time.Second, nil, staleAfterNotReady),
 		bluray:           blurayClient,
 		cd:               cdClient,
@@ -142,6 +141,11 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	if cfg.Radarr.Enabled {
 		d.radarr = radarr.NewRadarr(cfg.Radarr, httpClient)
 	}
+	webServer, err := web.New(web.Options{Config: cfg, Logger: webLog, DiscMu: d.disc, Retrier: d, CancelRip: d.cancelActive})
+	if err != nil {
+		return nil, fmt.Errorf("web: %w", err)
+	}
+	d.web = webServer
 	return d, nil
 }
 
@@ -286,6 +290,12 @@ func (d *daemon) run(ctx context.Context) error {
 func (d *daemon) runPipeline(ctx context.Context) {
 	events := d.detector.Events()
 	for {
+		// An insertion waitForConfirmation consumed and left for us.
+		if ev := d.replay; ev != nil && ctx.Err() == nil {
+			d.replay = nil
+			d.handleEvent(ctx, *ev)
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -294,10 +304,21 @@ func (d *daemon) runPipeline(ctx context.Context) {
 				return
 			}
 			d.handleEvent(ctx, ev)
-			for d.replay != nil && ctx.Err() == nil {
-				ev, d.replay = *d.replay, nil
-				d.handleEvent(ctx, ev)
+		case r := <-d.retry:
+			// Drive events already queued happened first: a removal must
+			// clear driveRip before handleRetry checks it.
+			for pending := true; pending; {
+				select {
+				case ev, ok := <-events:
+					if !ok {
+						return
+					}
+					d.handleEvent(ctx, ev)
+				default:
+					pending = false
+				}
 			}
+			d.handleRetry(ctx, r)
 		}
 	}
 }
@@ -306,9 +327,10 @@ func (d *daemon) handleEvent(ctx context.Context, ev disc.Event) {
 	switch ev.Type {
 	case disc.DiscInserted:
 		d.log.Info("disc inserted", "device", ev.Device)
-		d.handleDisc(ctx, ev.Device)
+		d.handleDisc(ctx, ev.Device, nil)
 	case disc.DiscRemoved:
 		d.log.Info("disc removed", "device", ev.Device)
+		d.setDriveRip("")
 	case disc.DriveError:
 		d.log.Warn("drive error", "device", ev.Device, "err", ev.Err)
 	case disc.DriveStalled:
@@ -322,9 +344,14 @@ func (d *daemon) handleEvent(ctx context.Context, ev disc.Event) {
 // Blu-ray) subtitle processing and *arr integration. Every error from here
 // down is recorded on the manifest and logged, never returned or panicked:
 // a failed disc must not kill the daemon (issue #13's AC).
-func (d *daemon) handleDisc(ctx context.Context, device string) {
+//
+// retry is nil for an insertion; for a retry (#91) it is the errored rip
+// being re-run, whose manifest the rip reuses — see ripBluRay and ripCD.
+func (d *daemon) handleDisc(ctx context.Context, device string, retry *retryOf) {
 	d.disc.Lock()
 	defer d.disc.Unlock()
+	var ripID string
+	defer func() { d.setDriveRip(ripID) }()
 	mounted, err := disc.Detect(device, nil)
 	if err != nil {
 		d.log.Error("examining disc", "device", device, "err", err)
@@ -346,9 +373,9 @@ func (d *daemon) handleDisc(ctx context.Context, device string) {
 		ripCtx, cancel := context.WithCancelCause(ctx)
 		d.setActive(&activeRip{cancel: cancel})
 		if mounted.Kind == disc.KindBluRay {
-			d.ripBluRay(ripCtx, device, mounted)
+			ripID = d.ripBluRay(ripCtx, device, mounted, retry)
 		} else {
-			d.ripCD(ripCtx, device)
+			ripID = d.ripCD(ripCtx, device, retry)
 		}
 		d.setActive(nil)
 		cancel(nil)
@@ -380,6 +407,80 @@ func (d *daemon) rejectDisabled(ctx context.Context, device string, kind disc.Di
 		recordError(path, d.log, kindName(kind)+" ripping disabled at startup", reason)
 	}
 	d.ejectIfConfigured(ctx, device)
+}
+
+// msgRetryBusy is why a rip cannot be retried while a disc, or another
+// retry, is being processed.
+const msgRetryBusy = "A disc is being processed; wait for it to finish."
+
+// retryOf is an errored rip to re-run (#91): its manifest and where it lives.
+type retryOf struct {
+	m    *manifest.Manifest
+	path string
+}
+
+func (d *daemon) setDriveRip(id string) {
+	d.driveMu.Lock()
+	defer d.driveMu.Unlock()
+	d.driveRip = id
+}
+
+func (d *daemon) inDrive(id string) bool {
+	d.driveMu.Lock()
+	defer d.driveMu.Unlock()
+	return d.driveRip == id
+}
+
+// RetryBlocked implements web.Retrier: it returns why the rip m cannot be
+// retried now, or "" if it can. Only an errored rip whose disc has stayed in
+// the drive since can be, and only while no disc is being processed.
+func (d *daemon) RetryBlocked(m *manifest.Manifest) string {
+	if m.Status != manifest.StatusError {
+		return "Only a failed rip can be retried."
+	}
+	if m.ID == "" || !d.inDrive(m.ID) {
+		return "This rip's disc is no longer in the drive; reinsert it to rip it again."
+	}
+	if len(d.retry) > 0 || !d.disc.TryLock() {
+		return msgRetryBusy
+	}
+	d.disc.Unlock()
+	return ""
+}
+
+// Retry implements web.Retrier: it queues the errored rip m, whose manifest
+// is at path, for the pipeline loop to re-run.
+func (d *daemon) Retry(m *manifest.Manifest, path string) error {
+	if reason := d.RetryBlocked(m); reason != "" {
+		return errors.New(reason)
+	}
+	select {
+	case d.retry <- retryOf{m: m, path: path}:
+		return nil
+	default:
+		return errors.New("another retry was queued first")
+	}
+}
+
+// handleRetry re-runs a queued retry through handleDisc, the same path an
+// insertion takes, after re-checking on the pipeline goroutine that the
+// disc is still in the drive and the manifest is still that errored rip.
+func (d *daemon) handleRetry(ctx context.Context, r retryOf) {
+	if !d.inDrive(r.m.ID) {
+		d.log.Warn("retry dropped: the rip's disc is no longer in the drive", "id", r.m.ID)
+		return
+	}
+	m, err := manifest.Read(r.path)
+	if err != nil {
+		d.log.Error("retry dropped: reading manifest", "path", r.path, "err", err)
+		return
+	}
+	if m.ID != r.m.ID || m.Status != manifest.StatusError {
+		d.log.Warn("retry dropped: the manifest changed meanwhile", "path", r.path, "id", m.ID, "status", m.Status)
+		return
+	}
+	d.log.Info("retrying rip", "id", m.ID, "device", m.Disc.Device)
+	d.handleDisc(ctx, m.Disc.Device, &retryOf{m: m, path: r.path})
 }
 
 func (d *daemon) ejectIfConfigured(ctx context.Context, device string) {

@@ -22,3 +22,11 @@ func removeFileAndEmptyDir(path, dir string) error {
 	_ = os.Remove(dir) // best-effort; fails silently when dir still has content
 	return nil
 }
+
+// derefString returns *p, or "" for nil.
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}

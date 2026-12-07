@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/sarumont/ama/config"
+	"github.com/sarumont/ama/internal/manifest"
 )
 
 //go:embed templates/*.html
@@ -61,13 +62,27 @@ type Options struct {
 	// reporting false if that rip is not the one in progress. nil: nothing
 	// can be canceled.
 	CancelRip func(id string) bool
+	// Retrier re-runs errored rips (#91). nil disables retrying.
+	Retrier Retrier
+}
+
+// Retrier re-runs the rip pipeline for an errored rip whose disc is still in
+// the drive (#91). The daemon implements it.
+type Retrier interface {
+	// RetryBlocked returns why the rip m cannot be retried now, or "" if it
+	// can.
+	RetryBlocked(m *manifest.Manifest) string
+	// Retry queues the errored rip m, whose manifest is at path, to be
+	// re-run, or returns why it cannot be.
+	Retry(m *manifest.Manifest, path string) error
 }
 
 // Server is the AMA web server.
 type Server struct {
-	cfg  *config.Config
-	log  *slog.Logger
-	disc *sync.Mutex
+	cfg   *config.Config
+	log   *slog.Logger
+	disc  *sync.Mutex
+	retry Retrier
 	// cancelRip is Options.CancelRip.
 	cancelRip func(id string) bool
 	pages     map[string]*template.Template
@@ -106,6 +121,7 @@ func New(opts Options) (*Server, error) {
 		cfg:       opts.Config,
 		log:       logger,
 		disc:      disc,
+		retry:     opts.Retrier,
 		cancelRip: opts.CancelRip,
 		ready:     make(chan struct{}),
 	}
@@ -174,8 +190,8 @@ func (s *Server) routes() *http.ServeMux {
 
 	// User actions (#23) — the only writes docs/CLAUDE.md's "Web UI is
 	// read-mostly" allows: confirm disc ID, override a track's role, set a
-	// forced subtitle track, delete a finished rip (#77), cancel the rip in
-	// progress (#99).
+	// forced subtitle track, delete a finished rip (#77), retry a failed rip
+	// (#91), cancel the rip in progress (#99).
 	mux.HandleFunc("POST /confirm/{id}", s.handleConfirmSubmit)
 	mux.HandleFunc("POST /api/tracks/{id}/{index}/role", s.handleTrackRole)
 	mux.HandleFunc("POST /api/subtitles/{id}/{stream_index}/forced", s.handleSubtitleForced)
@@ -183,6 +199,7 @@ func (s *Server) routes() *http.ServeMux {
 	// Irreversible, so unlike the field edits above it also rejects
 	// cross-origin (CSRF) requests.
 	mux.Handle("DELETE /history/{id}", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleDelete)))
+	mux.Handle("POST /history/{id}/retry", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleRetry)))
 	// The manual escape valve for a wedged rip (#99); also CSRF-protected.
 	mux.Handle("POST /cancel/{id}", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleCancel)))
 

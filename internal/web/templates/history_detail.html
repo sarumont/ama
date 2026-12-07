@@ -3,8 +3,8 @@
   warnings/errors in full, its per-rip log and its raw manifest.
 
   Data: historyDetailViewData (handlers.go) — CurrentPath, the embedded
-  historyRow fields, Manifest, DetectedAt, ManifestPath, ManifestJSON, Log
-  and HasLog.
+  historyRow fields, Manifest, DetectedAt, ManifestPath, ManifestJSON, Log,
+  HasLog and RetryBlocked.
 */}}
 
 {{define "title"}}{{.Title}}{{end}}
@@ -30,6 +30,14 @@
   <dt>Manifest</dt><dd><code>{{.ManifestPath}}</code></dd>
   <dt>Tracks</dt><dd><a href="/confirm/{{.ID}}">Tracks &amp; identification</a></dd>
 </dl>
+
+{{if eq .Status "error"}}
+  {{if .RetryBlocked}}
+<p><button type="button" disabled title="{{.RetryBlocked}}">Retry rip</button> <span class="progress-note">{{.RetryBlocked}}</span></p>
+  {{else}}
+{{template "retry-button" .ID}}
+  {{end}}
+{{end}}
 
 {{if or (eq .Status "complete") (eq .Status "error") (eq .Status "canceled")}}
 <p><a class="button danger" href="/history/{{.ID}}/delete_confirmation">Delete rip&hellip;</a></p>

@@ -54,6 +54,9 @@ type stageRecorder struct {
 }
 
 func (r *stageRecorder) observe(stage string) {
+	if r == nil {
+		return
+	}
 	m, _ := findManifest(r.t, r.root)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -442,6 +445,11 @@ func TestRipBluRayPipeline(t *testing.T) {
 		// cancelAsRipEnds cancels via cancelActive as a successful
 		// makemkvcon mkv returns, before the pipeline closes the window.
 		cancelAsRipEnds bool
+		// retry runs the pipeline as a retry (#91) of an errored Iron Man 3
+		// rip the user confirmed; retryOtherDisc gives that rip a different
+		// disc label than the disc in the drive.
+		retry          bool
+		retryOtherDisc bool
 
 		wantStatus    manifest.Status
 		wantStages    []string
@@ -701,6 +709,33 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
 			wantProcessed: true,
 		},
+		{
+			// No auto-confirm threshold and no confirmation: the retried
+			// rip's confirmed identification is reused, and its manifest
+			// (errors and all) replaced.
+			name:          "retry reuses the confirmed identification",
+			fixture:       "standard",
+			discTitle:     "Iron Man 3",
+			retry:         true,
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
+			name:           "retry with a different disc in the drive",
+			fixture:        "empty",
+			discTitle:      "Iron Man 3",
+			retry:          true,
+			retryOtherDisc: true,
+			wantStatus:     manifest.StatusError,
+			wantErrors:     []string{"ripping: drive read error", `retrying: the disc in the drive (label "Iron Man 3") is not this rip's disc`},
+			wantDir:        ironMan3Dir,
+		},
 	}
 
 	for _, tt := range tests {
@@ -773,6 +808,32 @@ func TestRipBluRayPipeline(t *testing.T) {
 				}
 			}
 
+			var retry *retryOf
+			if tt.retry {
+				prior := manifest.New(manifest.DiscTypeBluRay, testDevice)
+				prior.Status = manifest.StatusError
+				prior.Errors = []string{"ripping: drive read error"}
+				label := tt.discTitle
+				if tt.retryOtherDisc {
+					label = "Other Disc"
+				}
+				prior.Disc.Label = &label
+				tmdbID := ironMan3ID
+				prior.Identification = manifest.Identification{
+					Method:      "bdmv+tmdb",
+					TMDBID:      &tmdbID,
+					Title:       "Iron Man 3",
+					Year:        2013,
+					Confirmed:   true,
+					ConfirmedBy: "user",
+				}
+				priorPath := manifest.Path(movies, prior)
+				if err := manifest.Write(priorPath, prior); err != nil {
+					t.Fatalf("writing errored manifest: %v", err)
+				}
+				retry = &retryOf{m: prior, path: priorPath}
+			}
+
 			mounted := disc.MountedDisc{Kind: disc.KindBluRay, Root: writeBDMV(t, tt.discTitle)}
 			// As handleDisc does, so cancelActive can reach the rip.
 			ripCtx, cancelRip := context.WithCancelCause(ctx)
@@ -791,9 +852,10 @@ func TestRipBluRayPipeline(t *testing.T) {
 				makemkv.onRipDone = cancelByUser
 			}
 			done := make(chan struct{})
+			var gotID string
 			go func() {
 				defer close(done)
-				d.ripBluRay(ripCtx, testDevice, mounted)
+				gotID = d.ripBluRay(ripCtx, testDevice, mounted, retry)
 			}()
 			// Registered after the TempDirs, so it runs before their removal:
 			// a test that fails early still stops the pipeline first.
@@ -839,6 +901,16 @@ func TestRipBluRayPipeline(t *testing.T) {
 			if tt.wantStatus == manifest.StatusComplete && d.cancelActive(m.ID) {
 				t.Error("cancelActive accepted a cancel after the disc was read")
 			}
+			wantID := m.ID
+			switch {
+			case tt.retryOtherDisc, tt.removeWhilePending:
+				wantID = "" // no rip of the disc now in the drive
+			case tt.retry && m.ID != retry.m.ID:
+				t.Errorf("manifest id = %q, want the retried rip's %q", m.ID, retry.m.ID)
+			}
+			if gotID != wantID {
+				t.Errorf("ripBluRay returned id %q, want %q", gotID, wantID)
+			}
 			wantDir := tt.wantDir
 			if wantDir == "" {
 				wantDir = m.ID // never confirmed, so never relocated
@@ -861,7 +933,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 			wantConfirmedBy := "auto"
 			switch {
-			case tt.confirm != nil:
+			case tt.confirm != nil, tt.retry:
 				wantConfirmedBy = "user"
 			case tt.removeWhilePending, tt.cancelWhilePending:
 				wantConfirmedBy = ""

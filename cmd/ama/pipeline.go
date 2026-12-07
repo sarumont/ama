@@ -23,7 +23,12 @@ import (
 // BDMV metadata, rank TMDB candidates, read and classify titles, wait for (or
 // auto-apply) confirmation, rip, analyze/OCR/mux subtitles on the main feature, notify
 // Radarr, eject.
-func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.MountedDisc) {
+//
+// A retry (#91) reuses the errored rip's ID and identification, so the new
+// manifest replaces the errored one at its path and a confirmed
+// identification is not asked for again. It returns the manifest's ID, or ""
+// if there is none (or the retry found a different disc).
+func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.MountedDisc, retry *retryOf) (id string) {
 	root := d.cfg.Output.Movies
 	m := manifest.New(manifest.DiscTypeBluRay, device)
 	m.Identification.Method = "bdmv+tmdb"
@@ -41,12 +46,28 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		l := label
 		m.Disc.Label = &l
 	}
+	if retry != nil {
+		// A label the errored rip never read cannot be compared; driveRip
+		// already vouches the disc stayed in the drive.
+		if prior := derefString(retry.m.Disc.Label); retry.m.Disc.Type != manifest.DiscTypeBluRay || prior != "" && prior != label {
+			recordError(retry.path, d.log, "retrying", fmt.Errorf("the disc in the drive (label %q) is not this rip's disc", label))
+			return ""
+		}
+		m.ID = retry.m.ID
+		m.Identification = retry.m.Identification
+	}
 
 	path := manifest.Path(root, m)
+	if retry != nil {
+		// Over the errored manifest itself; relocate then moves it to its
+		// title's directory, refusing to replace a rip that is not errored.
+		path = retry.path
+	}
 	if err := manifest.Write(path, m); err != nil {
 		d.log.Error("writing initial manifest", "device", device, "err", err)
 		return
 	}
+	id = m.ID
 	defer d.startRipLog(path)()
 	d.setActiveID(m.ID)
 	defer func() { d.markIfCanceled(ctx, path) }() // path follows relocate
@@ -127,9 +148,10 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 			mm.Identification.ConfirmedAt = &now
 			mm.Identification.ConfirmedBy = "auto"
 			mm.Status = manifest.StatusRipping
-		} else if mm.Status == manifest.StatusIdentifying {
+		} else if mm.Status == manifest.StatusIdentifying && !mm.Identification.Confirmed {
 			// Only from identifying: a BDMV read error above has already
-			// moved it to error, which must stick.
+			// moved it to error, which must stick. A retry's identification
+			// is already confirmed.
 			mm.Status = manifest.StatusPendingConfirmation
 		}
 		return nil
@@ -145,6 +167,7 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		case ctx.Err() != nil:
 		case errors.Is(err, errDiscRemoved), errors.Is(err, errDiscLost):
 			d.markCanceled(path, err.Error())
+			id = "" // this rip's disc has left the drive (see driveRip)
 		default:
 			recordError(path, d.log, "waiting for identification confirmation", err)
 		}
@@ -305,6 +328,7 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	d.notifyRadarr(ctx, path)
 	d.finish(path)
 	d.ejectIfConfigured(ctx, device)
+	return
 }
 
 // processSubtitles runs analyze -> forced detection -> OCR -> mux on
@@ -432,16 +456,34 @@ func (d *daemon) finish(manifestPath string) {
 // ripCD drives docs/ARCHITECTURE.md's CD flow: read the disc ID and rank
 // MusicBrainz candidates, wait for confirmation, rip with AccurateRip
 // verification, eject. CDs have no subtitle or *arr steps.
-func (d *daemon) ripCD(ctx context.Context, device string) {
+//
+// A retry (#91) reuses the errored rip's manifest as ripBluRay's does, and
+// returns the ID the same way.
+func (d *daemon) ripCD(ctx context.Context, device string, retry *retryOf) (id string) {
 	root := d.cfg.Output.Music
 	m := manifest.New(manifest.DiscTypeCD, device)
 	m.Identification.Method = "musicbrainz"
+	if retry != nil {
+		if retry.m.Disc.Type != manifest.DiscTypeCD {
+			recordError(retry.path, d.log, "retrying", errors.New("the disc in the drive is not this rip's disc"))
+			return ""
+		}
+		m.ID = retry.m.ID
+		m.Identification = retry.m.Identification
+		// Kept until Identify reads the drive's, so a mismatch below still
+		// records which disc this rip was.
+		m.Disc.MBDiscID = retry.m.Disc.MBDiscID
+	}
 
 	path := manifest.Path(root, m)
+	if retry != nil {
+		path = retry.path // see ripBluRay
+	}
 	if err := manifest.Write(path, m); err != nil {
 		d.log.Error("writing initial manifest", "device", device, "err", err)
 		return
 	}
+	id = m.ID
 	defer d.startRipLog(path)()
 	d.setActiveID(m.ID)
 	defer func() { d.markIfCanceled(ctx, path) }() // path follows relocate
@@ -451,6 +493,13 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 	if err != nil {
 		recordError(path, d.log, "identifying CD", err)
 		return
+	}
+	// The disc ID is only known now, after this retry already replaced the
+	// errored manifest; a mismatch is recorded there.
+	if retry != nil && retry.m.Disc.MBDiscID != "" && lookup.DiscID != retry.m.Disc.MBDiscID {
+		recordError(path, d.log, "retrying", fmt.Errorf(
+			"the disc in the drive (disc id %s) is not this rip's disc (%s)", lookup.DiscID, retry.m.Disc.MBDiscID))
+		return ""
 	}
 
 	var autoConfirmed bool
@@ -475,6 +524,7 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 		case ctx.Err() != nil:
 		case errors.Is(err, errDiscRemoved), errors.Is(err, errDiscLost):
 			d.markCanceled(path, err.Error())
+			id = "" // this rip's disc has left the drive (see driveRip)
 		default:
 			recordError(path, d.log, "waiting for identification confirmation", err)
 		}
@@ -558,6 +608,7 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 
 	d.finish(path)
 	d.ejectIfConfigured(ctx, device)
+	return
 }
 
 // removePartialCD deletes a canceled CD rip's partial output. whipper writes
