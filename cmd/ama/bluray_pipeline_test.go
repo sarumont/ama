@@ -332,10 +332,12 @@ func waitForPending(t *testing.T, ctx context.Context, root string) string {
 	}
 }
 
-// fakeDrive is a disc.StatusChecker whose status the test sets.
-type fakeDrive struct{ status atomic.Int32 }
+// fakeDrive is a disc.StatusChecker whose status the test sets; polls counts
+// the detector's checks.
+type fakeDrive struct{ status, polls atomic.Int32 }
 
 func (f *fakeDrive) Status(string) (disc.DriveStatus, error) {
+	f.polls.Add(1)
 	return disc.DriveStatus(f.status.Load()), nil
 }
 
@@ -694,6 +696,10 @@ func TestRipBluRayPipeline(t *testing.T) {
 				detectorDone := make(chan struct{})
 				go func() { defer close(detectorDone); d.detector.Run(detectorCtx) }()
 				t.Cleanup(func() { stopDetector(); <-detectorDone })
+				// runPipeline consumes the insertion before handleDisc runs.
+				if ev := <-d.detector.Events(); ev.Type != disc.DiscInserted {
+					t.Fatalf("first event = %v, want %v", ev.Type, disc.DiscInserted)
+				}
 			}
 
 			mounted := disc.MountedDisc{Kind: disc.KindBluRay, Root: writeBDMV(t, tt.discTitle)}

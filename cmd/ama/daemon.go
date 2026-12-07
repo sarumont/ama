@@ -49,6 +49,9 @@ type daemon struct {
 	log *slog.Logger
 	// ripLog tees log into the active rip's log file; see startRipLog.
 	ripLog *ripLog
+	// replay is an event waitForConfirmation consumed but left for
+	// runPipeline to handle. Pipeline goroutine only.
+	replay *disc.Event
 	// disc is held while handleDisc processes a disc and is shared with the
 	// web server, which TryLocks it for the whole of a rip deletion: a
 	// manifest can read status error while its pipeline is still writing
@@ -282,6 +285,10 @@ func (d *daemon) runPipeline(ctx context.Context) {
 				return
 			}
 			d.handleEvent(ctx, ev)
+			for d.replay != nil {
+				ev, d.replay = *d.replay, nil
+				d.handleEvent(ctx, ev)
+			}
 		}
 	}
 }
@@ -377,7 +384,9 @@ func (d *daemon) ejectIfConfigured(ctx context.Context, device string) {
 // It also consumes the detector's events, which runPipeline cannot read
 // while handleDisc blocks here: a DiscRemoved returns errDiscRemoved, so a
 // disc pulled while pending frees the pipeline instead of wedging it until
-// a restart. Drive errors and stalls are only logged, as runPipeline would.
+// a restart. So does a DiscInserted (the detector can lose a disc without
+// reporting its removal), which is left in d.replay for runPipeline. Drive
+// errors and stalls are only logged, as runPipeline would.
 func (d *daemon) waitForConfirmation(ctx context.Context, path string) (*manifest.Manifest, error) {
 	const pollInterval = 2 * time.Second
 	ticker := time.NewTicker(pollInterval)
@@ -409,8 +418,12 @@ func (d *daemon) waitForConfirmation(ctx context.Context, path string) (*manifes
 				d.log.Info("disc removed", "device", ev.Device)
 				return nil, errDiscRemoved
 			case disc.DiscInserted:
-				// Unreachable: the detector reports a removal before any
-				// further insertion. Never re-enter handleDisc from here.
+				// The detector lost the drive (stale polls) without
+				// reporting a removal, so this may be a different disc.
+				// Cancel this rip and leave the insertion for runPipeline;
+				// never re-enter handleDisc from here.
+				d.replay = &ev
+				return nil, errDiscRemoved
 			default:
 				d.handleEvent(ctx, ev)
 			}

@@ -269,8 +269,8 @@ type confirmViewData struct {
 	// FeatureDuration is the Blu-ray main feature's duration from title info,
 	// read before confirmation; "" while unknown.
 	FeatureDuration string
-	// Locked is true once the manifest is in a terminal state (complete or
-	// error) — see trackRow.Locked/subtitleRow.Locked for why.
+	// Locked is true once the manifest is in a terminal state (complete,
+	// error or canceled) — see trackRow.Locked/subtitleRow.Locked for why.
 	Locked    bool
 	Tracks    []trackRow
 	Subtitles []subtitleRow
@@ -382,7 +382,7 @@ type trackRow struct {
 	// page or rendered standalone as a handleTrackRole response — see
 	// confirm.html.
 	ManifestID string
-	// Locked is true once the manifest is complete or error: #23's chosen
+	// Locked is true once the manifest is finished (isLocked): #23's chosen
 	// answer to "what happens to overrides after handoff to Radarr" is to
 	// make them read-only from then on (see handlers.go's handleTrackRole
 	// doc comment), and confirm.html renders the override form as disabled
