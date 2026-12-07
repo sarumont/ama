@@ -130,6 +130,9 @@ type statusView struct {
 	ProgressPercent int
 	Warnings        []string
 	Errors          []string
+	// Retryable is set for an errored rip whose disc is still in the drive
+	// (#91), the only kind of errored rip the queue shows.
+	Retryable bool
 }
 
 func buildStatusView(m *manifest.Manifest) statusView {
@@ -225,16 +228,20 @@ func (s *Server) handleQueuePanel(w http.ResponseWriter, _ *http.Request) {
 // manifest is not yet finished (isLocked); per docs/CLAUDE.md there is never
 // more than one ("no background queue"), but if data on disk ever violates
 // that (e.g. a stale manifest left by a crash), the most recently detected
-// one wins rather than an arbitrary one.
+// one wins rather than an arbitrary one. With none, an errored rip that can
+// be retried (its disc is still in the drive, #91) is shown instead.
 func (s *Server) activeQueueView() (queueViewData, error) {
 	entries, err := s.loadManifests()
 	if err != nil {
 		return queueViewData{}, err
 	}
 
-	var active *manifest.Manifest
+	var active, retryable *manifest.Manifest
 	for _, e := range entries {
 		m := e.Manifest
+		if m.Status == manifest.StatusError && s.retryBlocked(m) == "" {
+			retryable = m
+		}
 		if isLocked(m) {
 			continue
 		}
@@ -244,11 +251,24 @@ func (s *Server) activeQueueView() (queueViewData, error) {
 	}
 
 	var data queueViewData
-	if active != nil {
+	switch {
+	case active != nil:
 		v := buildStatusView(active)
+		data.Current = &v
+	case retryable != nil:
+		v := buildStatusView(retryable)
+		v.Retryable = true
 		data.Current = &v
 	}
 	return data, nil
+}
+
+// retryBlocked returns why the rip m cannot be retried now, or "" if it can.
+func (s *Server) retryBlocked(m *manifest.Manifest) string {
+	if s.retry == nil {
+		return "Retrying is not available."
+	}
+	return s.retry.RetryBlocked(m)
 }
 
 // --- Confirm ("/confirm/:id") ---------------------------------------------
@@ -503,8 +523,9 @@ func isLocked(m *manifest.Manifest) bool {
 
 // --- User actions (#23) ----------------------------------------------------
 //
-// docs/CLAUDE.md's "Web UI is read-mostly" names four user actions; the
-// fourth, deleting a finished rip, is under "Delete rip" below. The other
+// docs/CLAUDE.md's "Web UI is read-mostly" names five user actions; the
+// fourth and fifth, deleting a finished rip and retrying a failed one, are
+// under "Delete rip" and "Retry rip" below. The other
 // three are implemented by the three handlers below: confirm a disc's
 // identification, override a track's role, and manually set a forced
 // subtitle. All three write through manifest.Update (the atomic
@@ -1037,6 +1058,9 @@ type historyDetailViewData struct {
 	// rip predates per-rip logs or the file could not be read.
 	Log    string
 	HasLog bool
+	// RetryBlocked, for an errored rip, is why it cannot be retried now; ""
+	// if it can (#91).
+	RetryBlocked string
 }
 
 // handleHistoryDetail renders "/history/:id" for any manifest (not only
@@ -1073,7 +1097,42 @@ func (s *Server) handleHistoryDetail(w http.ResponseWriter, r *http.Request) {
 	} else if !os.IsNotExist(err) {
 		s.log.Warn("reading rip log", "path", manifest.LogPath(entry.Path), "err", err)
 	}
+	if entry.Manifest.Status == manifest.StatusError {
+		data.RetryBlocked = s.retryBlocked(entry.Manifest)
+	}
 	s.render(w, http.StatusOK, "history_detail.html", data)
+}
+
+// --- Retry rip ("POST /history/:id/retry") ----------------------------------
+
+// handleRetry queues an errored rip to be re-run for the disc still in the
+// drive (#91), reusing its identification, and answers 200 with HX-Redirect
+// to the queue. The daemon (Options.Retrier) decides whether it can be;
+// refusals are plain-text 409s, which the page shows inline.
+func (s *Server) handleRetry(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	entries, err := s.loadManifests()
+	if err != nil {
+		s.log.Error("loading manifests", "err", err)
+		http.Error(w, "Could not read manifests.", http.StatusInternalServerError)
+		return
+	}
+	entry, ok := findManifest(entries, id)
+	if !ok {
+		http.Error(w, fmt.Sprintf("No manifest with id %q.", id), http.StatusNotFound)
+		return
+	}
+	if reason := s.retryBlocked(entry.Manifest); reason != "" {
+		http.Error(w, reason, http.StatusConflict)
+		return
+	}
+	if err := s.retry.Retry(entry.Manifest, entry.Path); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	s.log.Info("queued rip retry", "id", id)
+	w.Header().Set("HX-Redirect", "/")
+	w.WriteHeader(http.StatusOK)
 }
 
 // --- Delete rip ("DELETE /history/:id") -------------------------------------
