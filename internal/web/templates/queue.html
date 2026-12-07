@@ -59,7 +59,7 @@
   {{if or (eq .Status "identifying") (eq .Status "pending_confirmation") (eq .Status "ripping")}}
   <p>
     <button type="button" class="danger" hx-post="/cancel/{{.ID}}"
-      hx-confirm="Cancel this rip? makemkvcon/whipper is stopped, its partial output deleted and the rip marked canceled; it cannot be resumed."
+      hx-confirm="Cancel this rip? Any rip in progress is stopped and its partial output deleted; the rip is marked canceled and cannot be resumed."
       hx-on::response-error="alert(event.detail.xhr.responseText)">Cancel rip</button>
   </p>
   {{end}}
