@@ -352,7 +352,7 @@ func (d *daemon) handleDisc(ctx context.Context, device string) {
 		}
 		d.setActive(nil)
 		cancel(nil)
-		if errors.Is(context.Cause(ripCtx), errRipCanceled) {
+		if canceledByUser(ripCtx) {
 			d.ejectIfConfigured(ctx, device)
 		}
 	case disc.KindDVD:
@@ -505,12 +505,27 @@ func (d *daemon) cancelActive(id string) bool {
 	return true
 }
 
+// closeCancelWindow stops cancelActive accepting a cancel for the active rip
+// and reports whether one already landed. Rippers call it once the tool has
+// read the disc: past that point a cancel would only strand ripped media
+// half-processed in the library. A cancel lands only under activeMu while
+// the ID is set, so checking after clearing the ID cannot race one.
+func (d *daemon) closeCancelWindow(ctx context.Context) bool {
+	d.setActiveID("")
+	return canceledByUser(ctx)
+}
+
+// canceledByUser reports whether ctx was cancelled by cancelActive.
+func canceledByUser(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errRipCanceled)
+}
+
 // markIfCanceled marks the manifest at path canceled if ctx was cancelled by
 // cancelActive. Rippers defer it once their manifest exists; any error the
 // cancellation caused on the way out stays recorded alongside.
 func (d *daemon) markIfCanceled(ctx context.Context, path string) {
-	if errors.Is(context.Cause(ctx), errRipCanceled) {
-		d.cancelRip(path, errRipCanceled.Error())
+	if canceledByUser(ctx) {
+		d.markCanceled(path, errRipCanceled.Error())
 	}
 }
 

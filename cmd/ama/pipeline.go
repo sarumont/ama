@@ -173,18 +173,19 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 
 	stagingDir := filepath.Join(d.cfg.Output.Temp, m.ID)
 	rippedTracks, err := d.bluray.Rip(ctx, source, stagingDir)
+	canceled := d.closeCancelWindow(ctx)
+	if canceled {
+		// Even a cancel that landed as makemkvcon finished discards the titles.
+		_ = os.RemoveAll(stagingDir)
+	}
 	if err != nil {
-		if errors.Is(context.Cause(ctx), errRipCanceled) {
-			// A canceled rip's partial titles are worthless.
-			_ = os.RemoveAll(stagingDir)
-		}
 		recordError(path, d.log, "ripping", err)
 		return
 	}
+	if canceled {
+		return // markIfCanceled records it
+	}
 	defer func() { _ = os.RemoveAll(stagingDir) }()
-	// The disc is read: from here a cancel would only strand ripped media
-	// half-processed in the library, so cancelActive refuses it.
-	d.setActiveID("")
 
 	dir := manifest.Dir(root, m)
 	base := filepath.Base(dir)
@@ -513,16 +514,19 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 	defer func() { d.cd.OnProgress = nil }()
 
 	result, err := d.cd.Rip(ctx, device, release, root)
-	if err != nil {
-		if errors.Is(context.Cause(ctx), errRipCanceled) {
-			if rerr := removePartialCD(path); rerr != nil {
-				d.log.Warn("removing a canceled CD rip's partial files", "err", rerr)
-			}
+	canceled := d.closeCancelWindow(ctx) // as in ripBluRay
+	if canceled {
+		if rerr := removePartialCD(path); rerr != nil {
+			d.log.Warn("removing a canceled CD rip's output", "err", rerr)
 		}
+	}
+	if err != nil {
 		recordError(path, d.log, "ripping CD", err)
 		return
 	}
-	d.setActiveID("") // as in ripBluRay: the disc is read
+	if canceled {
+		return // markIfCanceled records it
+	}
 
 	tracks := make([]manifest.Track, 0, len(result.Tracks))
 	for _, t := range result.Tracks {

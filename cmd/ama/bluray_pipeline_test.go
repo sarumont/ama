@@ -99,6 +99,8 @@ type fakeMakeMKV struct {
 	// writes a partial title, closes ripStarted and blocks until ctx is
 	// cancelled.
 	ripStarted chan struct{}
+	// onRipDone, if set, runs as a successful makemkvcon mkv is returning.
+	onRipDone func()
 }
 
 var outputFileRecord = regexp.MustCompile(`^TINFO:\d+,27,0,"(.+)"$`)
@@ -151,6 +153,9 @@ func (f *fakeMakeMKV) Run(ctx context.Context, name string, onLine func([]byte) 
 		if lerr := onLine(line); lerr != nil {
 			return lerr
 		}
+	}
+	if staging != "" && f.onRipDone != nil {
+		f.onRipDone()
 	}
 	return err
 }
@@ -431,6 +436,12 @@ func TestRipBluRayPipeline(t *testing.T) {
 		// cancelDuringRip hangs makemkvcon mkv and cancels it via
 		// cancelActive, as the web UI's Cancel button does.
 		cancelDuringRip bool
+		// cancelWhilePending cancels via cancelActive once the pipeline
+		// asks for confirmation.
+		cancelWhilePending bool
+		// cancelAsRipEnds cancels via cancelActive as a successful
+		// makemkvcon mkv returns, before the pipeline closes the window.
+		cancelAsRipEnds bool
 
 		wantStatus    manifest.Status
 		wantStages    []string
@@ -584,6 +595,30 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantStages:      []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
 			wantWarnings:    []string{"canceled from the web UI"},
 			wantErrors:      []string{"ripping: makemkvcon: context canceled"},
+			wantDir:         ironMan3Dir,
+			wantTMDB:        true,
+		},
+		{
+			name:               "canceled while pending",
+			fixture:            "standard",
+			discTitle:          "Iron Man 3",
+			cancelWhilePending: true,
+			wantStatus:         manifest.StatusCanceled,
+			wantStages:         []string{"makemkvcon info:identifying"},
+			wantWarnings:       []string{"canceled from the web UI"},
+			wantTMDB:           true,
+		},
+		{
+			// A cancel accepted as makemkvcon finished still discards the
+			// rip: nothing reaches the library.
+			name:            "canceled as rip ends",
+			fixture:         "standard",
+			discTitle:       "Iron Man 3",
+			threshold:       &autoConfirm,
+			cancelAsRipEnds: true,
+			wantStatus:      manifest.StatusCanceled,
+			wantStages:      []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
+			wantWarnings:    []string{"canceled from the web UI"},
 			wantDir:         ironMan3Dir,
 			wantTMDB:        true,
 		},
@@ -743,6 +778,18 @@ func TestRipBluRayPipeline(t *testing.T) {
 			ripCtx, cancelRip := context.WithCancelCause(ctx)
 			defer cancelRip(nil)
 			d.setActive(&activeRip{cancel: cancelRip})
+			cancelByUser := func() {
+				m, _ := findManifest(t, movies)
+				if d.cancelActive("some-other-rip") {
+					t.Error("cancelActive canceled a rip with a different id")
+				}
+				if !d.cancelActive(m.ID) {
+					t.Error("cancelActive did not cancel the active rip")
+				}
+			}
+			if tt.cancelAsRipEnds {
+				makemkv.onRipDone = cancelByUser
+			}
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
@@ -764,13 +811,11 @@ func TestRipBluRayPipeline(t *testing.T) {
 				case <-ctx.Done():
 					t.Fatal("rip never started")
 				}
-				m, _ := findManifest(t, movies)
-				if d.cancelActive("some-other-rip") {
-					t.Error("cancelActive canceled a rip with a different id")
-				}
-				if !d.cancelActive(m.ID) {
-					t.Fatal("cancelActive did not cancel the active rip")
-				}
+				cancelByUser()
+			}
+			if tt.cancelWhilePending {
+				waitForPending(t, ctx, movies)
+				cancelByUser()
 			}
 			select {
 			case <-done:
@@ -818,7 +863,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			switch {
 			case tt.confirm != nil:
 				wantConfirmedBy = "user"
-			case tt.removeWhilePending:
+			case tt.removeWhilePending, tt.cancelWhilePending:
 				wantConfirmedBy = ""
 			case tt.failInfo:
 				wantConfirmedBy = ""

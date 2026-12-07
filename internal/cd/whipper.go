@@ -47,6 +47,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/sarumont/ama/internal/musicbrainz"
 )
@@ -140,11 +142,26 @@ func (r ExecRunner) RunCaptureTee(ctx context.Context, stdoutTee, stderrTee io.W
 		return nil, nil, fmt.Errorf("cd: creating whipper XDG_CONFIG_HOME %s: %w", configHome, err)
 	}
 
+	// whipper rips each track to a temp WAV, which a killed whipper leaves
+	// behind, so give every run its own TMPDIR and remove it afterwards.
+	tmpDir, err := os.MkdirTemp("", "ama-whipper-")
+	if err != nil {
+		return nil, nil, fmt.Errorf("cd: creating whipper TMPDIR: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
 	var outBuf, errBuf bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout = tee(&outBuf, stdoutTee)
 	cmd.Stderr = tee(&errBuf, stderrTee)
-	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+configHome)
+	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+configHome, "TMPDIR="+tmpDir)
+	// whipper reads the disc through cdparanoia child processes. Run it in
+	// its own process group and kill the whole group on cancel, so no child
+	// keeps reading (and holding the drive) after a rip is canceled;
+	// WaitDelay bounds the wait for any straggler holding the output pipes.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 10 * time.Second
 	// cmd.Stdin is deliberately left nil: Go hands the child /dev/null, so
 	// if whipper ever reaches its one input() call (guarded by --prompt,
 	// which this package never passes) it gets EOF and fails loudly instead
