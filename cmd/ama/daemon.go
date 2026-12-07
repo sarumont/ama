@@ -493,7 +493,8 @@ func (d *daemon) setActiveID(id string) {
 }
 
 // cancelActive cancels the active rip if its manifest ID is id, reporting
-// whether it did. It is the web UI's Options.CancelRip.
+// whether it did. It is the web UI's Options.CancelRip. Rippers clear the
+// ID once the disc is read, so a rip past that point is not canceled.
 func (d *daemon) cancelActive(id string) bool {
 	d.activeMu.Lock()
 	defer d.activeMu.Unlock()

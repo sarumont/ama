@@ -791,6 +791,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 
 			m, path := findManifest(t, movies)
+			if tt.wantStatus == manifest.StatusComplete && d.cancelActive(m.ID) {
+				t.Error("cancelActive accepted a cancel after the disc was read")
+			}
 			wantDir := tt.wantDir
 			if wantDir == "" {
 				wantDir = m.ID // never confirmed, so never relocated

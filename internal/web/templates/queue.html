@@ -50,11 +50,14 @@
     <p class="progress-note">Running subtitle OCR{{if .OCRTotal}} — {{.OCRDone}}/{{.OCRTotal}} streams converted{{end}}.</p>
   {{end}}
 
+  {{/* Only until the disc is read; handleCancel refuses later cancels. */}}
+  {{if or (eq .Status "identifying") (eq .Status "pending_confirmation") (eq .Status "ripping")}}
   <p>
     <button type="button" class="danger" hx-post="/cancel/{{.ID}}"
-      hx-confirm="Cancel this rip? makemkvcon/whipper is stopped and the rip is marked canceled; it cannot be resumed."
+      hx-confirm="Cancel this rip? makemkvcon/whipper is stopped, its partial output deleted and the rip marked canceled; it cannot be resumed."
       hx-on::response-error="alert(event.detail.xhr.responseText)">Cancel rip</button>
   </p>
+  {{end}}
 
   {{template "warnings" .}}
 {{else}}

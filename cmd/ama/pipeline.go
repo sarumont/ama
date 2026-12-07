@@ -182,6 +182,9 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		return
 	}
 	defer func() { _ = os.RemoveAll(stagingDir) }()
+	// The disc is read: from here a cancel would only strand ripped media
+	// half-processed in the library, so cancelActive refuses it.
+	d.setActiveID("")
 
 	dir := manifest.Dir(root, m)
 	base := filepath.Base(dir)
@@ -511,9 +514,15 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 
 	result, err := d.cd.Rip(ctx, device, release, root)
 	if err != nil {
+		if errors.Is(context.Cause(ctx), errRipCanceled) {
+			if rerr := removePartialCD(path); rerr != nil {
+				d.log.Warn("removing a canceled CD rip's partial files", "err", rerr)
+			}
+		}
 		recordError(path, d.log, "ripping CD", err)
 		return
 	}
+	d.setActiveID("") // as in ripBluRay: the disc is read
 
 	tracks := make([]manifest.Track, 0, len(result.Tracks))
 	for _, t := range result.Tracks {
@@ -545,6 +554,27 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 
 	d.finish(path)
 	d.ejectIfConfigured(ctx, device)
+}
+
+// removePartialCD deletes a canceled CD rip's partial output. whipper writes
+// straight into the rip directory (manifest.Dir mirrors its path template),
+// so that is everything there but the manifest and its rip log.
+func removePartialCD(manifestPath string) error {
+	dir := filepath.Dir(manifestPath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		if p == manifestPath || p == manifest.LogPath(manifestPath) {
+			continue
+		}
+		if err := os.RemoveAll(p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // tmdbRuntimes looks up each candidate's runtime, keyed by TMDB id. Runtime
