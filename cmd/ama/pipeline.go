@@ -47,7 +47,9 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		m.Disc.Label = &l
 	}
 	if retry != nil {
-		if retry.m.Disc.Type != manifest.DiscTypeBluRay || derefString(retry.m.Disc.Label) != label {
+		// A label the errored rip never read cannot be compared; driveRip
+		// already vouches the disc stayed in the drive.
+		if prior := derefString(retry.m.Disc.Label); retry.m.Disc.Type != manifest.DiscTypeBluRay || prior != "" && prior != label {
 			recordError(retry.path, d.log, "retrying", fmt.Errorf("the disc in the drive (label %q) is not this rip's disc", label))
 			return ""
 		}

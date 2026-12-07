@@ -51,7 +51,7 @@
   {{else if eq .Status "pending_ocr"}}
     <p class="progress-note">Running subtitle OCR{{if .OCRTotal}} — {{.OCRDone}}/{{.OCRTotal}} streams converted{{end}}.</p>
   {{else if .Retryable}}
-    <p class="progress-note">This rip failed. The disc is still in the drive, so it can be retried without re-confirming its identification.</p>
+    <p class="progress-note">This rip failed. The disc is still in the drive, so it can be retried without ejecting it; a confirmed identification is reused.</p>
     {{template "retry-button" .ID}}
   {{end}}
 
