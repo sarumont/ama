@@ -337,8 +337,8 @@ func TestWaitForConfirmationReinsertedWithoutRemoval(t *testing.T) {
 
 	select {
 	case err := <-errc:
-		if !errors.Is(err, errDiscRemoved) {
-			t.Fatalf("waitForConfirmation = %v, want errDiscRemoved", err)
+		if !errors.Is(err, errDiscLost) {
+			t.Fatalf("waitForConfirmation = %v, want errDiscLost", err)
 		}
 	case <-ctx.Done():
 		t.Fatal("waitForConfirmation did not return")

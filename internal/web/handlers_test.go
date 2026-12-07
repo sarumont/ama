@@ -1252,4 +1252,13 @@ func TestCanceledRipIsFinished(t *testing.T) {
 	mustContain(t, history, "badge-canceled")
 	mustContain(t, history, "disc removed before confirmation")
 	mustContain(t, get(t, srv, "/history/"+m.ID).Body.String(), "delete_confirmation")
+
+	// Never confirmed, and nothing will rip it: confirming is refused.
+	mustNotContain(t, get(t, srv, "/confirm/"+m.ID).Body.String(), `hx-post="/confirm/`)
+	if rec := post(t, srv, "/confirm/"+m.ID, url.Values{"query": {"Iron Man 3"}}); rec.Code != http.StatusConflict {
+		t.Errorf("confirm status = %d, want 409", rec.Code)
+	}
+	if got, err := manifest.Read(path); err != nil || got.Identification.Confirmed {
+		t.Errorf("canceled manifest confirmed (err %v)", err)
+	}
 }

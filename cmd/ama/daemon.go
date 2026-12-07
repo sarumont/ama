@@ -285,7 +285,7 @@ func (d *daemon) runPipeline(ctx context.Context) {
 				return
 			}
 			d.handleEvent(ctx, ev)
-			for d.replay != nil {
+			for d.replay != nil && ctx.Err() == nil {
 				ev, d.replay = *d.replay, nil
 				d.handleEvent(ctx, ev)
 			}
@@ -384,9 +384,9 @@ func (d *daemon) ejectIfConfigured(ctx context.Context, device string) {
 // It also consumes the detector's events, which runPipeline cannot read
 // while handleDisc blocks here: a DiscRemoved returns errDiscRemoved, so a
 // disc pulled while pending frees the pipeline instead of wedging it until
-// a restart. So does a DiscInserted (the detector can lose a disc without
-// reporting its removal), which is left in d.replay for runPipeline. Drive
-// errors and stalls are only logged, as runPipeline would.
+// a restart. A DiscInserted (the detector can lose a disc without
+// reporting its removal) returns errDiscLost and is left in d.replay for
+// runPipeline. Drive errors and stalls are only logged, as runPipeline would.
 func (d *daemon) waitForConfirmation(ctx context.Context, path string) (*manifest.Manifest, error) {
 	const pollInterval = 2 * time.Second
 	ticker := time.NewTicker(pollInterval)
@@ -423,7 +423,7 @@ func (d *daemon) waitForConfirmation(ctx context.Context, path string) (*manifes
 				// Cancel this rip and leave the insertion for runPipeline;
 				// never re-enter handleDisc from here.
 				d.replay = &ev
-				return nil, errDiscRemoved
+				return nil, errDiscLost
 			default:
 				d.handleEvent(ctx, ev)
 			}
@@ -435,8 +435,13 @@ func (d *daemon) waitForConfirmation(ctx context.Context, path string) (*manifes
 // waited.
 var errDiscRemoved = errors.New("disc removed before confirmation")
 
-// cancelRip marks the manifest at path canceled with reason.
-func (d *daemon) cancelRip(path, reason string) {
+// errDiscLost is waitForConfirmation's error for a DiscInserted with no
+// removal before it: the drive lost track of the disc, which may or may not
+// be the same one now.
+var errDiscLost = errors.New("drive lost track of the disc before confirmation")
+
+// markCanceled marks the manifest at path canceled with reason.
+func (d *daemon) markCanceled(path, reason string) {
 	d.log.Warn("rip canceled", "reason", reason, "path", path)
 	if err := manifest.Cancel(path, reason); err != nil {
 		d.log.Error("marking manifest canceled", "path", path, "err", err)

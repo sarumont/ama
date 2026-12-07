@@ -528,12 +528,15 @@ func isLocked(m *manifest.Manifest) bool {
 // override controls as disabled text once Locked is set. This is a default,
 // not a settled design decision — see the PR description.
 //
-// Confirming identification itself (handleConfirmSubmit) is not subject to
-// this lock: it can only ever apply once, since it is what moves a
-// manifest off identifying/pending_confirmation in the first place, so by the time a
-// manifest reaches complete/error it is already confirmed and
-// handleConfirmSubmit's own idempotency check (below) makes a repeat POST a
-// no-op regardless of status.
+// Confirming identification itself (handleConfirmSubmit) can only ever apply
+// once, since it is what moves a manifest off identifying/pending_confirmation
+// in the first place; a repeat POST on a confirmed manifest is a no-op
+// regardless of status. A manifest that finished unconfirmed — an error
+// before confirmation, or a disc removed while pending (canceled) — is
+// locked: nothing will ever rip it, so confirming it is refused with 409.
+
+// msgConfirmLocked is handleConfirmSubmit's 409 body for a locked manifest.
+const msgConfirmLocked = "This rip is already finished; it can no longer be confirmed."
 
 // errTrackNotFound and errSubtitleNotFound are returned by the mutators
 // passed to manifest.Update in handleTrackRole/handleSubtitleForced to
@@ -620,6 +623,10 @@ func (s *Server) handleConfirmSubmit(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusOK, "confirm.html", s.buildConfirmViewData(r, entry))
 		return
 	}
+	if isLocked(m) {
+		http.Error(w, msgConfirmLocked, http.StatusConflict)
+		return
+	}
 
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form body", http.StatusBadRequest)
@@ -641,6 +648,9 @@ func (s *Server) handleConfirmSubmit(w http.ResponseWriter, r *http.Request) {
 		if mm.Identification.Confirmed {
 			return nil // became confirmed concurrently; no-op
 		}
+		if isLocked(mm) {
+			return errManifestLocked // finished (e.g. canceled) concurrently
+		}
 		mutate(mm)
 		mm.Identification.Confirmed = true
 		now := time.Now().UTC()
@@ -653,6 +663,10 @@ func (s *Server) handleConfirmSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
+	if errors.Is(err, errManifestLocked) {
+		http.Error(w, msgConfirmLocked, http.StatusConflict)
+		return
+	}
 	if err != nil {
 		s.log.Error("updating manifest", "path", entry.Path, "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)

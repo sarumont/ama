@@ -141,8 +141,8 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:
-		case errors.Is(err, errDiscRemoved):
-			d.cancelRip(path, err.Error())
+		case errors.Is(err, errDiscRemoved), errors.Is(err, errDiscLost):
+			d.markCanceled(path, err.Error())
 		default:
 			recordError(path, d.log, "waiting for identification confirmation", err)
 		}
@@ -461,8 +461,8 @@ func (d *daemon) ripCD(ctx context.Context, device string) {
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:
-		case errors.Is(err, errDiscRemoved):
-			d.cancelRip(path, err.Error())
+		case errors.Is(err, errDiscRemoved), errors.Is(err, errDiscLost):
+			d.markCanceled(path, err.Error())
 		default:
 			recordError(path, d.log, "waiting for identification confirmation", err)
 		}
