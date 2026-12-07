@@ -6,9 +6,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/sarumont/ama/internal/disc"
 	"github.com/sarumont/ama/internal/manifest"
 )
 
@@ -297,5 +300,61 @@ func TestFinishMarksComplete(t *testing.T) {
 	}
 	if got.RippedAt.IsZero() {
 		t.Error("ripped_at was not set")
+	}
+}
+
+// TestRetryGate covers which errored rips can be retried (#91) and that
+// handleRetry drops a retry whose manifest changed after it was queued.
+func TestRetryGate(t *testing.T) {
+	root := t.TempDir()
+	errored := manifest.New(manifest.DiscTypeBluRay, "/dev/null/sr0")
+	errored.Status = manifest.StatusError
+	path := manifest.Path(root, errored)
+	if err := manifest.Write(path, errored); err != nil {
+		t.Fatalf("writing manifest: %v", err)
+	}
+	complete := *errored
+	complete.Status = manifest.StatusComplete
+
+	d := &daemon{log: newTestLogger(), disc: new(sync.Mutex), retry: make(chan retryOf, 1)}
+
+	if got := d.RetryBlocked(&complete); !strings.Contains(got, "Only a failed rip") {
+		t.Errorf("complete rip: RetryBlocked = %q", got)
+	}
+	if got := d.RetryBlocked(errored); !strings.Contains(got, "no longer in the drive") {
+		t.Errorf("disc not in drive: RetryBlocked = %q", got)
+	}
+
+	d.setDriveRip(errored.ID)
+	d.disc.Lock()
+	if got := d.RetryBlocked(errored); !strings.Contains(got, "being processed") {
+		t.Errorf("disc busy: RetryBlocked = %q", got)
+	}
+	d.disc.Unlock()
+	if got := d.RetryBlocked(errored); got != "" {
+		t.Fatalf("retryable rip: RetryBlocked = %q, want \"\"", got)
+	}
+	if err := d.Retry(errored, path); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := d.Retry(errored, path); err == nil {
+		t.Error("second Retry while one is queued: want error, got nil")
+	}
+
+	// The manifest completes (say, a delete and re-rip) before the pipeline
+	// picks the retry up: it is dropped, so handleDisc never runs (it would
+	// clear driveRip once it found no disc).
+	r := <-d.retry
+	if err := manifest.Write(path, &complete); err != nil {
+		t.Fatalf("rewriting manifest: %v", err)
+	}
+	d.handleRetry(context.Background(), r)
+	if !d.inDrive(errored.ID) {
+		t.Error("handleRetry ran a retry for a manifest that is no longer errored")
+	}
+
+	d.handleEvent(context.Background(), disc.Event{Type: disc.DiscRemoved, Device: "/dev/null/sr0"})
+	if d.inDrive(errored.ID) {
+		t.Error("DiscRemoved did not clear the drive's rip")
 	}
 }

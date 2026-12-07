@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -1228,6 +1229,170 @@ func TestHandleDeleteRipRejectsCrossOrigin(t *testing.T) {
 		}
 		if _, err := os.Stat(dir); (err == nil) != tc.wantKept {
 			t.Errorf("%s: rip dir exists = %v, want %v", tc.site, err == nil, tc.wantKept)
+		}
+	}
+}
+
+// --- POST /history/:id/retry (#91) ------------------------------------------
+
+// fakeRetrier blocks every rip with blocked (or none, if ""), and records
+// the manifest paths Retry was called with, failing with err if set.
+type fakeRetrier struct {
+	blocked string
+	err     error
+	calls   []string
+}
+
+func (f *fakeRetrier) RetryBlocked(*manifest.Manifest) string { return f.blocked }
+
+func (f *fakeRetrier) Retry(_ *manifest.Manifest, path string) error {
+	f.calls = append(f.calls, path)
+	return f.err
+}
+
+func TestHandleRetryRip(t *testing.T) {
+	const (
+		ironMan = "11111111-1111-1111-1111-111111111111" // BD complete
+		badDisc = "22222222-2222-2222-2222-222222222222" // BD error
+	)
+	badDiscPath := filepath.Join("Bad Disc (2020)", "Bad Disc (2020).manifest.json")
+
+	tests := []struct {
+		name     string
+		retrier  *fakeRetrier // nil: no Retrier configured
+		id       string
+		site     string // Sec-Fetch-Site; "" for same-origin
+		wantCode int
+		wantCall bool
+		// wantDetail is in the history detail page's body.
+		wantDetail string
+	}{
+		{
+			name:       "retryable",
+			retrier:    &fakeRetrier{},
+			id:         badDisc,
+			wantCode:   http.StatusOK,
+			wantCall:   true,
+			wantDetail: `hx-post="/history/` + badDisc + `/retry"`,
+		},
+		{
+			name:       "blocked",
+			retrier:    &fakeRetrier{blocked: "disc gone"},
+			id:         badDisc,
+			wantCode:   http.StatusConflict,
+			wantDetail: "disc gone",
+		},
+		{
+			name:       "retry refused",
+			retrier:    &fakeRetrier{err: errors.New("already queued")},
+			id:         badDisc,
+			wantCode:   http.StatusConflict,
+			wantCall:   true,
+			wantDetail: `hx-post="/history/` + badDisc + `/retry"`,
+		},
+		{
+			name:       "no retrier",
+			id:         badDisc,
+			wantCode:   http.StatusConflict,
+			wantDetail: "Retrying is not available.",
+		},
+		{
+			name:     "cross-site",
+			retrier:  &fakeRetrier{},
+			id:       badDisc,
+			site:     "cross-site",
+			wantCode: http.StatusForbidden,
+		},
+		{
+			name:     "unknown id",
+			retrier:  &fakeRetrier{},
+			id:       "nope",
+			wantCode: http.StatusNotFound,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Output.Movies = copyFixtureDir(t, testdataMovies)
+			opts := Options{Config: cfg, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			if tt.retrier != nil {
+				opts.Retrier = tt.retrier
+			}
+			srv, err := New(opts)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+
+			if tt.wantDetail != "" {
+				if body := get(t, srv, "/history/"+tt.id).Body.String(); !strings.Contains(body, tt.wantDetail) {
+					t.Errorf("history detail missing %q", tt.wantDetail)
+				}
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/history/"+tt.id+"/retry", nil)
+			if tt.site != "" {
+				req.Header.Set("Sec-Fetch-Site", tt.site)
+			}
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tt.wantCode, rec.Body.String())
+			}
+			if tt.wantCode == http.StatusOK && rec.Header().Get("HX-Redirect") != "/" {
+				t.Errorf("HX-Redirect = %q, want /", rec.Header().Get("HX-Redirect"))
+			}
+			var calls []string
+			if tt.retrier != nil {
+				calls = tt.retrier.calls
+			}
+			wantCalls := 0
+			if tt.wantCall {
+				wantCalls = 1
+			}
+			if len(calls) != wantCalls {
+				t.Fatalf("Retry calls = %q, want %d", calls, wantCalls)
+			}
+			if wantCalls == 1 && calls[0] != filepath.Join(cfg.Output.Movies, badDiscPath) {
+				t.Errorf("Retry path = %q, want the errored manifest's", calls[0])
+			}
+		})
+	}
+
+	t.Run("complete rip shows no retry", func(t *testing.T) {
+		srv, err := New(Options{Config: func() *config.Config {
+			cfg := config.Default()
+			cfg.Output.Movies = testdataMovies
+			return cfg
+		}(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Retrier: &fakeRetrier{}})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if body := get(t, srv, "/history/"+ironMan).Body.String(); strings.Contains(body, "Retry rip") {
+			t.Error("complete rip's detail page offers a retry")
+		}
+	})
+}
+
+// TestQueueShowsRetryableRip: with nothing active, the queue shows an errored
+// rip whose disc is still in the drive, with its Retry button (#91).
+func TestQueueShowsRetryableRip(t *testing.T) {
+	movies := t.TempDir()
+	rel := filepath.Join("Bad Disc (2020)", "Bad Disc (2020).manifest.json")
+	copyFile(t, filepath.Join(testdataMovies, rel), filepath.Join(movies, rel))
+
+	for _, tc := range []struct {
+		blocked string
+		want    bool
+	}{{"", true}, {"disc gone", false}} {
+		cfg := config.Default()
+		cfg.Output.Movies = movies
+		srv, err := New(Options{Config: cfg, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Retrier: &fakeRetrier{blocked: tc.blocked}})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		body := get(t, srv, "/api/queue").Body.String()
+		if got := strings.Contains(body, "/retry"); got != tc.want {
+			t.Errorf("blocked %q: queue shows retry = %v, want %v; body: %s", tc.blocked, got, tc.want, body)
 		}
 	}
 }
