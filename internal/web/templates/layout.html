@@ -33,6 +33,8 @@
     - {{template "warnings" .}} — dot must expose .Warnings and .Errors,
       each a []string (a manifest's warnings/errors arrays). Nil slices
       (the zero value) render nothing for that section.
+    - {{template "retry-button" .ID}} — the Retry button for an errored rip
+      (#91): POSTs /history/:id/retry, showing a refusal inline below it.
 */}}
 
 {{define "layout"}}<!doctype html>
@@ -62,3 +64,9 @@
 {{define "status-badge"}}{{if eq . "identifying"}}<span class="badge badge-identifying">Identifying</span>{{else if eq . "pending_confirmation"}}<span class="badge badge-pending-confirmation">Pending Confirmation</span>{{else if eq . "ripping"}}<span class="badge badge-ripping">Ripping</span>{{else if eq . "analyzing"}}<span class="badge badge-analyzing">Analyzing</span>{{else if eq . "pending_ocr"}}<span class="badge badge-pending-ocr">Pending OCR</span>{{else if eq . "complete"}}<span class="badge badge-complete">Complete</span>{{else if eq . "error"}}<span class="badge badge-error">Error</span>{{else}}<span class="badge badge-unknown">Unknown</span>{{end}}{{end}}
 
 {{define "warnings"}}{{if .Warnings}}<ul class="warnings">{{range .Warnings}}<li class="warning">{{.}}</li>{{end}}</ul>{{end}}{{if .Errors}}<ul class="errors">{{range .Errors}}<li class="error">{{.}}</li>{{end}}</ul>{{end}}{{end}}
+
+{{define "retry-button"}}<p>
+  <button type="button" hx-post="/history/{{.}}/retry"
+    hx-on::response-error="this.parentElement.nextElementSibling.textContent = event.detail.xhr.responseText">Retry rip</button>
+</p>
+<p class="flag" role="alert"></p>{{end}}
