@@ -127,6 +127,29 @@ func readManifest(t *testing.T, root, id string) *manifest.Manifest {
 	return found
 }
 
+// inProgressID is the "In Progress (2026)" fixture's manifest id.
+const inProgressID = "88888888-8888-8888-8888-888888888888"
+
+// fixtureWithStatus copies the "In Progress (2026)" fixture (a Blu-ray with
+// tracks and subtitles) and sets its status, for the override endpoints,
+// whose lock depends on status alone (overridesLocked).
+func fixtureWithStatus(t *testing.T, status manifest.Status) string {
+	t.Helper()
+	root := copyFixtureDir(t, testdataMovies+"/In Progress (2026)")
+	path := filepath.Join(root, "In Progress (2026).manifest.json")
+	if err := manifest.SetStatus(path, status); err != nil {
+		t.Fatalf("setting status: %v", err)
+	}
+	return root
+}
+
+// overridableFixture is fixtureWithStatus with a status overrides still
+// apply to.
+func overridableFixture(t *testing.T) string {
+	t.Helper()
+	return fixtureWithStatus(t, manifest.StatusPendingConfirmation)
+}
+
 func mustContain(t *testing.T, body, want string) {
 	t.Helper()
 	if !strings.Contains(body, want) {
@@ -220,7 +243,7 @@ func TestHandleConfirmBluray(t *testing.T) {
 	// subtitle controls as disabled text instead of hx-post forms.
 	mustNotContain(t, body, `hx-post="/api/tracks/11111111-1111-1111-1111-111111111111/0/role"`)
 	mustNotContain(t, body, `hx-post="/api/subtitles/11111111-1111-1111-1111-111111111111/7/forced"`)
-	mustContain(t, body, "Locked — rip complete")
+	mustContain(t, body, "Locked — rip already started")
 
 	// Subtitles table.
 	mustContain(t, body, "hdmv_pgs_subtitle")
@@ -650,7 +673,7 @@ func TestHandleConfirmSubmitCDManualQuery(t *testing.T) {
 // --- POST /api/tracks/:id/:index/role (#23) --------------------------------
 
 func TestHandleTrackRoleHappyPath(t *testing.T) {
-	movies := copyFixtureDir(t, testdataMovies+"/In Progress (2026)")
+	movies := overridableFixture(t)
 	srv := newHandlerTestServer(t, movies, "")
 
 	rec := post(t, srv, "/api/tracks/88888888-8888-8888-8888-888888888888/1/role", url.Values{"role": {"feature"}})
@@ -671,7 +694,7 @@ func TestHandleTrackRoleHappyPath(t *testing.T) {
 }
 
 func TestHandleTrackRoleInvalidRole(t *testing.T) {
-	movies := copyFixtureDir(t, testdataMovies+"/In Progress (2026)")
+	movies := overridableFixture(t)
 	srv := newHandlerTestServer(t, movies, "")
 
 	rec := post(t, srv, "/api/tracks/88888888-8888-8888-8888-888888888888/1/role", url.Values{"role": {"bogus"}})
@@ -681,7 +704,7 @@ func TestHandleTrackRoleInvalidRole(t *testing.T) {
 }
 
 func TestHandleTrackRoleUnknownIndex(t *testing.T) {
-	movies := copyFixtureDir(t, testdataMovies+"/In Progress (2026)")
+	movies := overridableFixture(t)
 	srv := newHandlerTestServer(t, movies, "")
 
 	rec := post(t, srv, "/api/tracks/88888888-8888-8888-8888-888888888888/99/role", url.Values{"role": {"feature"}})
@@ -691,7 +714,7 @@ func TestHandleTrackRoleUnknownIndex(t *testing.T) {
 }
 
 func TestHandleTrackRoleInvalidIndexSyntax(t *testing.T) {
-	movies := copyFixtureDir(t, testdataMovies+"/In Progress (2026)")
+	movies := overridableFixture(t)
 	srv := newHandlerTestServer(t, movies, "")
 
 	rec := post(t, srv, "/api/tracks/88888888-8888-8888-8888-888888888888/not-a-number/role", url.Values{"role": {"feature"}})
@@ -736,7 +759,7 @@ func TestHandleTrackRoleLockedOnceComplete(t *testing.T) {
 // --- POST /api/subtitles/:id/:stream_index/forced (#23) --------------------
 
 func TestHandleSubtitleForcedHappyPathSet(t *testing.T) {
-	movies := copyFixtureDir(t, testdataMovies+"/In Progress (2026)")
+	movies := overridableFixture(t)
 	srv := newHandlerTestServer(t, movies, "")
 
 	rec := post(t, srv, "/api/subtitles/88888888-8888-8888-8888-888888888888/12/forced", url.Values{"forced": {"true"}})
@@ -761,7 +784,7 @@ func TestHandleSubtitleForcedHappyPathSet(t *testing.T) {
 }
 
 func TestHandleSubtitleForcedHappyPathClear(t *testing.T) {
-	movies := copyFixtureDir(t, testdataMovies+"/In Progress (2026)")
+	movies := overridableFixture(t)
 	srv := newHandlerTestServer(t, movies, "")
 
 	rec := post(t, srv, "/api/subtitles/88888888-8888-8888-8888-888888888888/7/forced", url.Values{"forced": {"false"}})
@@ -786,7 +809,7 @@ func TestHandleSubtitleForcedHappyPathClear(t *testing.T) {
 }
 
 func TestHandleSubtitleForcedInvalidValue(t *testing.T) {
-	movies := copyFixtureDir(t, testdataMovies+"/In Progress (2026)")
+	movies := overridableFixture(t)
 	srv := newHandlerTestServer(t, movies, "")
 
 	rec := post(t, srv, "/api/subtitles/88888888-8888-8888-8888-888888888888/7/forced", url.Values{"forced": {"maybe"}})
@@ -796,7 +819,7 @@ func TestHandleSubtitleForcedInvalidValue(t *testing.T) {
 }
 
 func TestHandleSubtitleForcedUnknownStreamIndex(t *testing.T) {
-	movies := copyFixtureDir(t, testdataMovies+"/In Progress (2026)")
+	movies := overridableFixture(t)
 	srv := newHandlerTestServer(t, movies, "")
 
 	rec := post(t, srv, "/api/subtitles/88888888-8888-8888-8888-888888888888/999/forced", url.Values{"forced": {"true"}})
@@ -806,7 +829,7 @@ func TestHandleSubtitleForcedUnknownStreamIndex(t *testing.T) {
 }
 
 func TestHandleSubtitleForcedInvalidIndexSyntax(t *testing.T) {
-	movies := copyFixtureDir(t, testdataMovies+"/In Progress (2026)")
+	movies := overridableFixture(t)
 	srv := newHandlerTestServer(t, movies, "")
 
 	rec := post(t, srv, "/api/subtitles/88888888-8888-8888-8888-888888888888/not-a-number/forced", url.Values{"forced": {"true"}})
@@ -851,6 +874,68 @@ func TestHandleSubtitleForcedLockedOnceComplete(t *testing.T) {
 	}
 	if sub == nil || !sub.ForcedCandidate {
 		t.Fatalf("stream 7 ForcedCandidate changed despite lock: %+v", sub)
+	}
+}
+
+// TestOverridesLockedByStatus covers #93: overrides are accepted only before
+// the rip starts, since from ripping onward they could not change the
+// output, and the confirm page renders them read-only to match.
+func TestOverridesLockedByStatus(t *testing.T) {
+	tests := []struct {
+		status manifest.Status
+		locked bool
+	}{
+		{manifest.StatusIdentifying, false},
+		{manifest.StatusPendingConfirmation, false},
+		{manifest.StatusRipping, true},
+		{manifest.StatusAnalyzing, true},
+		{manifest.StatusPendingOCR, true},
+		{manifest.StatusComplete, true},
+		{manifest.StatusError, true},
+		{manifest.StatusCanceled, true},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.status), func(t *testing.T) {
+			wantCode := http.StatusOK
+			if tt.locked {
+				wantCode = http.StatusConflict
+			}
+
+			movies := fixtureWithStatus(t, tt.status)
+			srv := newHandlerTestServer(t, movies, "")
+
+			page := get(t, srv, "/confirm/"+inProgressID).Body.String()
+			roleForm := `hx-post="/api/tracks/` + inProgressID + `/1/role"`
+			forcedForm := `hx-post="/api/subtitles/` + inProgressID + `/12/forced"`
+			if tt.locked {
+				mustNotContain(t, page, roleForm)
+				mustNotContain(t, page, forcedForm)
+				mustContain(t, page, "Locked — rip already started")
+			} else {
+				mustContain(t, page, roleForm)
+				mustContain(t, page, forcedForm)
+				mustNotContain(t, page, "Locked — rip already started")
+			}
+
+			rec := post(t, srv, "/api/tracks/"+inProgressID+"/1/role", url.Values{"role": {"feature"}})
+			if rec.Code != wantCode {
+				t.Errorf("role: status = %d, want %d; body: %s", rec.Code, wantCode, rec.Body.String())
+			}
+			rec = post(t, srv, "/api/subtitles/"+inProgressID+"/12/forced", url.Values{"forced": {"true"}})
+			if rec.Code != wantCode {
+				t.Errorf("forced: status = %d, want %d; body: %s", rec.Code, wantCode, rec.Body.String())
+			}
+
+			m := readManifest(t, movies, inProgressID)
+			if changed := m.Tracks[1].RoleReason == "set by user"; changed == tt.locked {
+				t.Errorf("track 1 RoleReason = %q; locked = %v", m.Tracks[1].RoleReason, tt.locked)
+			}
+			for _, sub := range m.Subtitles {
+				if sub.StreamIndex == 12 && sub.ForcedCandidate == tt.locked {
+					t.Errorf("stream 12 ForcedCandidate = %v; locked = %v", sub.ForcedCandidate, tt.locked)
+				}
+			}
+		})
 	}
 }
 

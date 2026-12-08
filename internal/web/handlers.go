@@ -289,8 +289,8 @@ type confirmViewData struct {
 	// FeatureDuration is the Blu-ray main feature's duration from title info,
 	// read before confirmation; "" while unknown.
 	FeatureDuration string
-	// Locked is true once the manifest is in a terminal state (complete,
-	// error or canceled) — see trackRow.Locked/subtitleRow.Locked for why.
+	// Locked is true once overrides can no longer take effect
+	// (overridesLocked) — see trackRow.Locked/subtitleRow.Locked for why.
 	Locked    bool
 	Tracks    []trackRow
 	Subtitles []subtitleRow
@@ -402,11 +402,9 @@ type trackRow struct {
 	// page or rendered standalone as a handleTrackRole response — see
 	// confirm.html.
 	ManifestID string
-	// Locked is true once the manifest is finished (isLocked): #23's chosen
-	// answer to "what happens to overrides after handoff to Radarr" is to
-	// make them read-only from then on (see handlers.go's handleTrackRole
-	// doc comment), and confirm.html renders the override form as disabled
-	// text instead when this is set.
+	// Locked is true once overrides can no longer take effect
+	// (overridesLocked; see "Locking after handoff"), and confirm.html
+	// renders the override form as disabled text instead when this is set.
 	Locked bool
 }
 
@@ -492,7 +490,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 // can change, not just identification.
 func (s *Server) buildConfirmViewData(r *http.Request, entry manifestEntry) confirmViewData {
 	m := entry.Manifest
-	locked := isLocked(m)
+	locked := overridesLocked(m)
 	v := confirmViewData{
 		CurrentPath: r.URL.Path,
 		Manifest:    m,
@@ -521,6 +519,19 @@ func isLocked(m *manifest.Manifest) bool {
 	return false
 }
 
+// overridesLocked reports whether role and forced-subtitle overrides on m
+// can no longer take effect (#93): from ripping onward, output file names
+// are already fixed by role and processSubtitles already holds the subtitle
+// streams it will mux, so an edit would only make the manifest disagree with
+// what is on disk. Only identifying and pending_confirmation are open.
+func overridesLocked(m *manifest.Manifest) bool {
+	switch m.Status {
+	case manifest.StatusIdentifying, manifest.StatusPendingConfirmation:
+		return false
+	}
+	return true
+}
+
 // --- User actions (#23) ----------------------------------------------------
 //
 // docs/CLAUDE.md's "Web UI is read-mostly" names five user actions; the
@@ -542,12 +553,13 @@ func isLocked(m *manifest.Manifest) bool {
 // allow the manifest edit but leave the on-disk *.mkv/*.processed.mkv files
 // stale relative to it; (c) allow the edit and re-run the affected
 // downstream steps (re-mux, re-trigger the Radarr scan) — which has no
-// precedent anywhere in this codebase. This implements (a): isLocked's
-// callers reject with 409 rather than silently producing a manifest that
-// disagrees with what's on disk (b) or inventing an inverse/rerun pipeline
-// this project has never needed before (c). confirm.html renders the
-// override controls as disabled text once Locked is set. This is a default,
-// not a settled design decision — see the PR description.
+// precedent anywhere in this codebase. This implements (a), rejecting with
+// 409 rather than silently producing a manifest that disagrees with what's
+// on disk (b) or inventing an inverse/rerun pipeline this project has never
+// needed before (c). #93 widened the lock from finished rips to every
+// status from ripping onward (overridesLocked), since the pipeline fixes
+// file names and subtitle streams before the rip finishes. confirm.html
+// renders the override controls as disabled text once Locked is set.
 //
 // Confirming identification itself (handleConfirmSubmit) can only ever apply
 // once, since it is what moves a manifest off identifying/pending_confirmation
@@ -802,7 +814,7 @@ func splitArtistAlbumQuery(query string) (artist, album string) {
 // in — rather than the whole page the way handleConfirmSubmit does; a
 // role change only ever affects its own row.
 //
-// See "Locking after handoff" above for why this 409s once isLocked(m).
+// See "Locking after handoff" above for why this 409s once overridesLocked(m).
 func (s *Server) handleTrackRole(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	entries, err := s.loadManifests()
@@ -842,7 +854,7 @@ func (s *Server) handleTrackRole(w http.ResponseWriter, r *http.Request) {
 
 	var result trackRow
 	err = manifest.Update(entry.Path, func(mm *manifest.Manifest) error {
-		if isLocked(mm) {
+		if overridesLocked(mm) {
 			return errManifestLocked
 		}
 		for i := range mm.Tracks {
@@ -857,7 +869,7 @@ func (s *Server) handleTrackRole(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(err, errManifestLocked):
-		http.Error(w, "cannot change role: this rip is already finished", http.StatusConflict)
+		http.Error(w, "cannot change role: this rip has already started, so it would not change the output", http.StatusConflict)
 		return
 	case errors.Is(err, errTrackNotFound):
 		http.Error(w, fmt.Sprintf("no track with index %d", index), http.StatusNotFound)
@@ -885,7 +897,7 @@ func (s *Server) handleTrackRole(w http.ResponseWriter, r *http.Request) {
 // returns just that row's "subtitle-row" fragment — see handleTrackRole's
 // doc comment, which this mirrors.
 //
-// See "Locking after handoff" above for why this 409s once isLocked(m).
+// See "Locking after handoff" above for why this 409s once overridesLocked(m).
 func (s *Server) handleSubtitleForced(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	entries, err := s.loadManifests()
@@ -930,7 +942,7 @@ func (s *Server) handleSubtitleForced(w http.ResponseWriter, r *http.Request) {
 
 	var result subtitleRow
 	err = manifest.Update(entry.Path, func(mm *manifest.Manifest) error {
-		if isLocked(mm) {
+		if overridesLocked(mm) {
 			return errManifestLocked
 		}
 		for i := range mm.Subtitles {
@@ -949,7 +961,7 @@ func (s *Server) handleSubtitleForced(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(err, errManifestLocked):
-		http.Error(w, "cannot change forced subtitle: this rip is already finished", http.StatusConflict)
+		http.Error(w, "cannot change forced subtitle: this rip has already started, so it would not change the output", http.StatusConflict)
 		return
 	case errors.Is(err, errSubtitleNotFound):
 		http.Error(w, fmt.Sprintf("no subtitle stream with index %d", streamIndex), http.StatusNotFound)
