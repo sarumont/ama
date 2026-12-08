@@ -107,7 +107,11 @@ type Subtitle struct {
 type Disc struct {
 	Device string `yaml:"device"`
 	// PollInterval is the number of seconds between disc presence checks.
-	PollInterval    int  `yaml:"poll_interval"`
+	PollInterval int `yaml:"poll_interval"`
+	// EjectOnComplete ejects the disc once its rip finishes, however it
+	// ends: complete, error, or canceled. Not when shutdown interrupts it.
+	// An ejected errored rip cannot be retried from the web UI; set this
+	// false to keep failed discs in the drive for Retry.
 	EjectOnComplete bool `yaml:"eject_on_complete"`
 	// ReadOffsets maps a drive's device path to its sample read offset,
 	// passed to whipper as --offset. Each drive model has its own offset, so

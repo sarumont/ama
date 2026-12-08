@@ -72,6 +72,8 @@ type daemon struct {
 
 	web      *web.Server
 	detector *disc.Detector
+	// eject opens the drive tray: detector.Eject, or a fake in tests.
+	eject func(context.Context) error
 
 	bluray            *bluray.Client
 	cd                *cd.Client
@@ -141,6 +143,7 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 		},
 		subtitleMuxer: &subtitle.Muxer{Log: log},
 	}
+	d.eject = d.detector.Eject
 	if cfg.Radarr.Enabled {
 		d.radarr = radarr.NewRadarr(cfg.Radarr, httpClient)
 	}
@@ -360,6 +363,7 @@ func (d *daemon) handleDisc(ctx context.Context, device string, retry *retryOf) 
 		d.log.Error("examining disc", "device", device, "err", err)
 		return
 	}
+	mounted.Release = sync.OnceValue(mounted.Release) // ripDisc releases it early
 	defer func() {
 		if rerr := mounted.Release(); rerr != nil {
 			d.log.Warn("releasing disc mount", "device", device, "err", rerr)
@@ -373,18 +377,7 @@ func (d *daemon) handleDisc(ctx context.Context, device string, retry *retryOf) 
 
 	switch mounted.Kind {
 	case disc.KindBluRay, disc.KindCD:
-		ripCtx, cancel := context.WithCancelCause(ctx)
-		d.setActive(&activeRip{cancel: cancel})
-		if mounted.Kind == disc.KindBluRay {
-			ripID = d.ripBluRay(ripCtx, device, mounted, retry)
-		} else {
-			ripID = d.ripCD(ripCtx, device, retry)
-		}
-		d.setActive(nil)
-		cancel(nil)
-		if canceledByUser(ripCtx) {
-			d.ejectIfConfigured(ctx, device)
-		}
+		ripID = d.ripDisc(ctx, device, mounted, retry)
 	case disc.KindDVD:
 		d.log.Warn("DVD ripping is out of scope for v1, skipping", "device", device)
 		d.ejectIfConfigured(ctx, device)
@@ -392,6 +385,36 @@ func (d *daemon) handleDisc(ctx context.Context, device string, retry *retryOf) 
 		d.log.Warn("disc is not a Blu-ray, DVD, or CD; skipping", "device", device)
 		d.ejectIfConfigured(ctx, device)
 	}
+}
+
+// ripDisc runs a Blu-ray or CD rip as the active (cancelable) rip and returns
+// its ID, as ripBluRay and ripCD do. Once the rip has finished — complete,
+// errored, or canceled from the web UI — it ejects the disc if
+// disc.eject_on_complete is set (#113). It does not eject when the ripper
+// returned no ID — the disc left the drive (another may now be in it), the
+// disc in the drive is not the retried rip's, or no manifest could be
+// written — or when ctx was cancelled by shutdown, which leaves the rip
+// unfinished. Ejecting an errored rip's disc means it cannot be retried
+// (RetryBlocked) without reinserting it. mounted.Release must be safe to call
+// again, as handleDisc makes it.
+func (d *daemon) ripDisc(ctx context.Context, device string, mounted disc.MountedDisc, retry *retryOf) (ripID string) {
+	ripCtx, cancel := context.WithCancelCause(ctx)
+	d.setActive(&activeRip{cancel: cancel})
+	if mounted.Kind == disc.KindBluRay {
+		ripID = d.ripBluRay(ripCtx, device, mounted, retry)
+	} else {
+		ripID = d.ripCD(ripCtx, device, retry)
+	}
+	d.setActive(nil)
+	cancel(nil)
+	if ripID != "" && ctx.Err() == nil {
+		// The drive refuses to eject (EBUSY) while the disc is mounted.
+		if err := mounted.Release(); err != nil {
+			d.log.Warn("releasing disc mount", "device", device, "err", err)
+		}
+		d.ejectIfConfigured(ctx, device)
+	}
+	return ripID
 }
 
 // rejectDisabled records a manifest error naming the missing tooling for a
@@ -490,7 +513,7 @@ func (d *daemon) ejectIfConfigured(ctx context.Context, device string) {
 	if !d.cfg.Disc.EjectOnComplete {
 		return
 	}
-	if err := d.detector.Eject(ctx); err != nil {
+	if err := d.eject(ctx); err != nil {
 		d.log.Warn("eject failed", "device", device, "err", err)
 	}
 }
