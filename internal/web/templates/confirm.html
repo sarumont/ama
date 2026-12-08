@@ -23,12 +23,10 @@
   and "subtitle-row" named templates below, which the handlers also render
   standalone for that swap.
 
-  Once a manifest's status is complete, error or canceled, #23 locks role-override
-  and forced-subtitle edits (rejected 409 server-side — no precedent in
-  this codebase for safely re-running the downstream remux/Radarr-scan
-  steps an edit after handoff would imply) and these controls render as
-  disabled text instead of a form; see trackRow/subtitleRow.Locked in
-  handlers.go.
+  Once a rip has started (status ripping or later), role-override and
+  forced-subtitle edits can no longer change its output, so they are locked
+  (#23, #93; rejected 409 server-side) and these controls render as
+  disabled text instead of a form; see overridesLocked in handlers.go.
 */}}
 
 {{define "title"}}Confirm — {{.DiscLabel}}{{end}}
@@ -173,7 +171,7 @@
   <td>{{.OutputFile}}</td>
   <td>
     {{if .Locked}}
-    <span class="locked">Locked — rip complete</span>
+    <span class="locked">Locked — rip already started</span>
     {{else}}
     <form hx-post="/api/tracks/{{.ManifestID}}/{{.IndexDisplay}}/role" hx-target="closest tr" hx-swap="outerHTML">
       <select name="role">
@@ -199,7 +197,7 @@
   <td>{{.ForcedReasonDisplay}}</td>
   <td>
     {{if .Locked}}
-    <span class="locked">Locked — rip complete</span>
+    <span class="locked">Locked — rip already started</span>
     {{else}}
     <form hx-post="/api/subtitles/{{.ManifestID}}/{{.StreamIndex}}/forced" hx-target="closest tr" hx-swap="outerHTML">
       <input type="hidden" name="forced" value="{{if .ForcedCandidate}}false{{else}}true{{end}}">
