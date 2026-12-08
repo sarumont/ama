@@ -1,15 +1,18 @@
 GO ?= go
 GOLANGCI_LINT ?= golangci-lint
 
-.PHONY: all build test lint vet fmt fmt-check
+.PHONY: all build test test-scripts lint vet fmt fmt-check
 
-all: fmt-check vet lint build test
+all: fmt-check vet lint build test test-scripts
 
 build:
 	$(GO) build ./...
 
 test:
 	$(GO) test ./... -race -cover
+
+test-scripts:
+	scripts/next-version_test.sh
 
 lint:
 	@version=$$($(GOLANGCI_LINT) version --json 2>/dev/null | grep -o '"Version":"[^"]*"' | cut -d'"' -f4); \
