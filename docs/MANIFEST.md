@@ -60,7 +60,9 @@ tooling (subtitle OCR processor, Radarr integration, extras sorting workflow).
       "role": "feature",
       "role_reason": "longest track",
       "output_file": "Iron Man 3 (2013).mkv",
-      "edition": null
+      "edition": null,
+      "status": "ok",
+      "error": null
     },
     {
       "makemkv_index": 2,
@@ -71,7 +73,9 @@ tooling (subtitle OCR processor, Radarr integration, extras sorting workflow).
       "role": "extra",
       "role_reason": "duration below feature threshold",
       "output_file": "extras/Iron Man 3 (2013)_t02.mkv",
-      "edition": null
+      "edition": null,
+      "status": "ok",
+      "error": null
     }
   ],
 
@@ -189,6 +193,18 @@ replaces an `error` or `canceled` rip at the same location, but never a
 | `alternate_cut` | Within 10% of feature duration — flagged for review |
 | `commentary` | Secondary audio track identified as commentary |
 | `extra` | Below feature threshold — placed in extras/ |
+
+## Track Status Values (Blu-ray tracks)
+
+| Status | Meaning |
+|--------|---------|
+| `ok` | Ripped; `error` is null |
+| `failed` | MakeMKV failed to rip this title; `error` says why and `output_file` is empty |
+
+A rip can finish with some titles failed. If the `feature` failed, the rip
+is `error`. If only other titles failed, it is `complete`, with each failed
+title listed in `warnings` as well as marked on its track. Manifests written
+before this field existed have no `status`; treat that as `ok`.
 
 ## CD Manifest
 

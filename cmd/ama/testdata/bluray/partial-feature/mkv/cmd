@@ -1,0 +1,9 @@
+# Hand-constructed (MSG:5036 reports 1 failed; MSG:5003 names the feature, t00). STAGING stands for the per-rip staging dir.
+makemkvcon
+-r
+--cache=1024
+--minlength=60
+mkv
+dev:/dev/sr0
+all
+STAGING

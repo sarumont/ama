@@ -98,6 +98,18 @@ const (
 	RoleSkip Role = "skip"
 )
 
+// TrackStatus is whether a Blu-ray title ripped cleanly.
+type TrackStatus string
+
+// The track statuses defined in docs/MANIFEST.md.
+const (
+	// TrackStatusOK means the title ripped and is in the output directory.
+	TrackStatusOK TrackStatus = "ok"
+	// TrackStatusFailed means MakeMKV failed to rip the title; Track.Error
+	// says why, and there is no output file.
+	TrackStatusFailed TrackStatus = "failed"
+)
+
 // Manifest is the complete record of one rip.
 type Manifest struct {
 	ID         string `json:"id"`
@@ -203,6 +215,14 @@ func marshalTracks(discType DiscType, tracks []Track) ([]json.RawMessage, error)
 				OutputFile:      t.OutputFile,
 			}
 		} else {
+			status := t.Status
+			if status == "" {
+				status = TrackStatusOK
+			}
+			var trackErr *string
+			if t.Error != "" {
+				trackErr = &t.Error
+			}
 			v = bdTrack{
 				MakeMKVIndex:    t.MakeMKVIndex,
 				DurationSeconds: t.DurationSeconds,
@@ -213,6 +233,8 @@ func marshalTracks(discType DiscType, tracks []Track) ([]json.RawMessage, error)
 				RoleReason:      t.RoleReason,
 				OutputFile:      t.OutputFile,
 				Edition:         t.Edition,
+				Status:          status,
+				Error:           trackErr,
 			}
 		}
 		b, err := json.Marshal(v)
@@ -344,6 +366,10 @@ type Track struct {
 	Role            Role    `json:"role,omitempty"`
 	RoleReason      string  `json:"role_reason,omitempty"`
 	Edition         *string `json:"edition,omitempty"`
+	// Status is empty on manifests written before it existed, which only
+	// ever recorded titles that ripped, so it marshals as "ok" then.
+	Status TrackStatus `json:"status,omitempty"`
+	Error  string      `json:"error,omitempty"`
 
 	// CD fields.
 	Number      *int   `json:"number,omitempty"`
@@ -357,15 +383,17 @@ type Track struct {
 
 // bdTrack is the marshaling shape of a Blu-ray title.
 type bdTrack struct {
-	MakeMKVIndex    *int    `json:"makemkv_index"`
-	DurationSeconds int     `json:"duration_seconds"`
-	SizeBytes       *int64  `json:"size_bytes"`
-	AudioTrackCount *int    `json:"audio_track_count"`
-	ChapterCount    *int    `json:"chapter_count"`
-	Role            Role    `json:"role"`
-	RoleReason      string  `json:"role_reason"`
-	OutputFile      string  `json:"output_file"`
-	Edition         *string `json:"edition"`
+	MakeMKVIndex    *int        `json:"makemkv_index"`
+	DurationSeconds int         `json:"duration_seconds"`
+	SizeBytes       *int64      `json:"size_bytes"`
+	AudioTrackCount *int        `json:"audio_track_count"`
+	ChapterCount    *int        `json:"chapter_count"`
+	Role            Role        `json:"role"`
+	RoleReason      string      `json:"role_reason"`
+	OutputFile      string      `json:"output_file"`
+	Edition         *string     `json:"edition"`
+	Status          TrackStatus `json:"status"`
+	Error           *string     `json:"error"`
 }
 
 // cdTrack is the marshaling shape of a CD audio track.

@@ -421,6 +421,38 @@ func TestHandleHistoryFlagsWarningsOnCompleteRip(t *testing.T) {
 	mustContain(t, body, "low identification confidence")
 }
 
+func TestHandleConfirmShowsFailedTrack(t *testing.T) {
+	// #96: a complete rip whose extra failed shows that track as failed,
+	// with MakeMKV's reason, and the feature as ok.
+	srv := newHandlerTestServer(t, testdataMovies+"/Warned Movie (2019)", "")
+	body := get(t, srv, "/confirm/66666666-6666-6666-6666-666666666666").Body.String()
+	mustContain(t, body, `<tr class="row-error">`)
+	mustContain(t, body, `<span class="flag">Failed</span> Failed to save title 1`)
+	mustContain(t, body, "<td>ok</td>")
+}
+
+func TestHandleConfirmFailedTrackHasNoRoleOverride(t *testing.T) {
+	// A failed title has no file, so it must never be made the feature.
+	// Tracks only exist once the rip has started, so #93's override lock
+	// already covers it; this pins that down.
+	root := t.TempDir()
+	m := manifest.New(manifest.DiscTypeBluRay, "/dev/sr0")
+	m.Status = manifest.StatusAnalyzing
+	m.Identification.Title, m.Identification.Year = "Partial", 2020
+	ok, failed := 0, 1
+	m.Tracks = []manifest.Track{
+		{MakeMKVIndex: &ok, Role: manifest.RoleFeature, Status: manifest.TrackStatusOK, OutputFile: "Partial (2020).mkv"},
+		{MakeMKVIndex: &failed, Role: manifest.RoleExtra, Status: manifest.TrackStatusFailed, Error: "Failed to save title 1"},
+	}
+	if err := manifest.Write(manifest.Path(root, m), m); err != nil {
+		t.Fatalf("writing manifest: %v", err)
+	}
+
+	srv := newHandlerTestServer(t, root, "")
+	body := get(t, srv, "/confirm/"+m.ID).Body.String()
+	mustNotContain(t, body, `hx-post="/api/tracks/`+m.ID+`/1/role"`)
+}
+
 // --- GET /api/queue ----------------------------------------------------------
 
 func TestHandleQueuePanelFragment(t *testing.T) {
