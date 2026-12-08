@@ -13,6 +13,8 @@
 package bluray
 
 import (
+	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 )
@@ -38,10 +40,14 @@ const (
 	// RoleSkip is a title below the minimum duration: menu loops, transitions
 	// and other playlist padding. Nothing is written for it.
 	RoleSkip Role = "skip"
+	// RoleDuplicate is a title that plays the same content as a lower-indexed
+	// one: discs routinely expose the feature as several identical
+	// playlists. Nothing is written for it.
+	RoleDuplicate Role = "duplicate"
 )
 
 // ProducesOutput reports whether a title with this role is written to disk.
-func (r Role) ProducesOutput() bool { return r != RoleSkip }
+func (r Role) ProducesOutput() bool { return r != RoleSkip && r != RoleDuplicate }
 
 // Subdirectory is the folder, relative to the movie's own folder, that a title
 // with this role is written into. An empty string means the movie folder
@@ -86,7 +92,8 @@ const (
 // Classify assigns a Role to every title, applying the rules from
 // docs/ARCHITECTURE.md in this exact order. The order is normative:
 //
-//	feature = longest track with no audio track flagged as commentary
+//	each track that duplicates a lower-indexed one -> duplicate
+//	feature = longest remaining track with no audio track flagged as commentary
 //	for each remaining track:
 //	  if any audio track has the commentary flag -> commentary
 //	  else if duration >= feature.duration * 0.90 -> alternate_cut
@@ -106,13 +113,21 @@ const (
 // to prefer, so the longest track is still the feature and every other
 // title is classified commentary as usual.
 //
+// Two tracks are duplicates when they have the same segment map (see
+// duplicateKey); without one, the same duration and size stand in. Size and
+// audio streams are part of the key, so a commentary playlist over the
+// feature's segments is not a duplicate of the feature. Decoy playlists on
+// obfuscated discs have different segment maps, so they are not caught here:
+// they land within 10% of the feature as alternate cuts, which need review.
+//
 // minTrackDuration is makemkv.min_track_duration in seconds. Zero or negative
 // means no minimum, so nothing is skipped for being short.
 //
-// The result begins with the feature; the remaining tracks follow in the
-// same descending-duration order they were sorted in, with the feature's
-// entry removed (which need not be the disc's longest track overall, since a
-// longer commentary-flagged track can precede it). tracks is not modified.
+// The result begins with the feature; the remaining non-duplicate tracks
+// follow in the same descending-duration order they were sorted in, with the
+// feature's entry removed (which need not be the disc's longest track
+// overall, since a longer commentary-flagged track can precede it), and the
+// duplicates come last in ascending index order. tracks is not modified.
 // An empty (or nil) input yields an empty result and no feature is invented.
 //
 // The returned Tracks share their AudioTracks backing storage with tracks:
@@ -125,8 +140,7 @@ func Classify(tracks []Track, minTrackDuration int) []Classification {
 		return out
 	}
 
-	sorted := make([]Track, len(tracks))
-	copy(sorted, tracks)
+	sorted, duplicates := dedupe(tracks)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		if sorted[i].DurationSeconds != sorted[j].DurationSeconds {
 			return sorted[i].DurationSeconds > sorted[j].DurationSeconds
@@ -179,7 +193,57 @@ func Classify(tracks []Track, minTrackDuration int) []Classification {
 		}
 		out = append(out, c)
 	}
-	return out
+	return append(out, duplicates...)
+}
+
+// dedupe splits tracks into those to classify and the duplicates of a
+// lower-indexed track, keeping the lowest index of each group so the result
+// is reproducible run to run. The first slice is a copy; tracks is not
+// modified.
+func dedupe(tracks []Track) (unique []Track, duplicates []Classification) {
+	byIndex := slices.Clone(tracks)
+	slices.SortStableFunc(byIndex, func(a, b Track) int { return a.Index - b.Index })
+	kept := make(map[string]int)
+	for _, t := range byIndex {
+		key, basis, ok := duplicateKey(t)
+		if ok {
+			if first, seen := kept[key]; seen {
+				duplicates = append(duplicates, Classification{
+					Track:  t,
+					Role:   RoleDuplicate,
+					Reason: fmt.Sprintf("same %s as title %d", basis, first),
+				})
+				continue
+			}
+			kept[key] = t.Index
+		}
+		unique = append(unique, t)
+	}
+	return unique, duplicates
+}
+
+// duplicateKey identifies a title's content: its segment map when MakeMKV
+// reports one, else its duration and size. ok is false when there is neither,
+// so a title whose numbers were never parsed is never a duplicate. Either
+// key also includes the size, chapter count and audio streams: a playlist
+// over the same segments with an extra stream (a forced-subtitle track, a
+// commentary) has a different size and is not a duplicate. basis names what
+// matched, for the duplicate's Reason.
+func duplicateKey(t Track) (key, basis string, ok bool) {
+	streams := fmt.Sprintf("size %d, chapters %d, audio %d", t.SizeBytes, t.ChapterCount, t.AudioTrackCount)
+	for _, a := range t.AudioTracks {
+		streams += fmt.Sprintf(" %s/%t", a.LanguageCode, a.HasCommentaryFlag)
+	}
+	if hasCommentaryAudio(t) {
+		streams += " commentary"
+	}
+	switch {
+	case t.SegmentsMap != "":
+		return "segments " + t.SegmentsMap + "; " + streams, "segments", true
+	case t.DurationSeconds > 0 && t.SizeBytes > 0:
+		return fmt.Sprintf("length %d; %s", t.DurationSeconds, streams), "duration and size", true
+	}
+	return "", "", false
 }
 
 // isAlternateCut reports whether duration is within 10% of the feature's. A

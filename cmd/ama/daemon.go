@@ -108,7 +108,7 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 
 	httpClient := &http.Client{Timeout: httpTimeout}
 
-	blurayClient := bluray.NewClient(cfg.MakeMKV.MinTrackDuration)
+	blurayClient := bluray.NewClient()
 	blurayClient.Log = log
 
 	mb := musicbrainz.New(userAgent, httpClient, "")

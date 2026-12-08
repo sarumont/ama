@@ -2,8 +2,8 @@
 makemkvcon
 -r
 --cache=1024
---minlength=60
+--minlength=0
 mkv
 dev:/dev/sr0
-all
+0
 STAGING

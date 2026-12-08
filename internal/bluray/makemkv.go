@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,6 +58,10 @@ type Track struct {
 	HasCommentaryAudio bool
 	// AudioTracks carries the per-stream detail behind HasCommentaryAudio.
 	AudioTracks []AudioTrack
+	// SegmentsMap is MakeMKV's list of the clip segments the title plays, in
+	// order (ap_iaSegmentsMap, e.g. "1,2,3"). Two playlists with the same
+	// map play the same content; Classify uses it to find duplicates.
+	SegmentsMap string
 	// OutputFileName is the file name MakeMKV writes for this title.
 	OutputFileName string
 	// OutputPath is the full path to the ripped file. Only Rip sets it.
@@ -182,10 +187,6 @@ type Client struct {
 	Runner CommandRunner
 	// Binary is the executable to run. Zero value means DefaultBinary.
 	Binary string
-	// MinLengthSeconds is makemkv.min_track_duration. Rip does not write
-	// titles shorter than this to disk; Info ignores it and always reports
-	// every title (see Info's doc comment for why). Zero means no minimum.
-	MinLengthSeconds int
 	// Log receives a warning for every error-dialog-flagged MSG record that
 	// arrives on an otherwise successful (exit 0) run — MakeMKV raises those
 	// for conditions it then recovers from (a retried SCSI read), and a
@@ -198,11 +199,10 @@ type Client struct {
 }
 
 // NewClient returns a Client that shells out to the real makemkvcon.
-func NewClient(minLengthSeconds int) *Client {
+func NewClient() *Client {
 	return &Client{
-		Runner:           ExecRunner{},
-		Binary:           DefaultBinary,
-		MinLengthSeconds: minLengthSeconds,
+		Runner: ExecRunner{},
+		Binary: DefaultBinary,
 	}
 }
 
@@ -232,14 +232,12 @@ func (c *Client) CheckTools(ctx context.Context) error {
 	}
 }
 
-// Info enumerates every title on source without ripping, regardless of
-// MinLengthSeconds. source is a makemkvcon source specifier such as "disc:0"
-// or "dev:/dev/sr0".
+// Info enumerates every title on source without ripping. source is a
+// makemkvcon source specifier such as "disc:0" or "dev:/dev/sr0".
 //
 // --minlength=0 overrides makemkvcon's own minimum title length setting
 // (120s by default), which would otherwise apply. It also keeps Info's
-// title list complete for ripToSourceIndex, which rebuilds Rip's numbering
-// from it.
+// title numbering identical to Rip's, which passes the same option.
 //
 // min_track_duration is deliberately not passed here: internal/bluray/titles.go
 // classifies tracks by duration and, per docs/CLAUDE.md's rule order, a
@@ -253,47 +251,42 @@ func (c *Client) Info(ctx context.Context, source string) ([]Track, error) {
 	return tracks, err
 }
 
-// Rip writes every title of source into outputDir as MKV and returns the
-// tracks with OutputPath set. Streams are copied as-is; no transcoding flag is
-// ever passed. Unlike Info, this does apply MinLengthSeconds: ripping a title
-// only for Classify to mark it skip wastes disk I/O Info's enumeration does
-// not cost.
-func (c *Client) Rip(ctx context.Context, source, outputDir string) ([]Track, error) {
-	args := []string{"-r", "--cache=1024"}
-	if c.MinLengthSeconds >= 0 {
-		args = append(args, "--minlength="+strconv.Itoa(c.MinLengthSeconds))
-	}
-	tracks, messages, err := c.run(ctx, append(args, "mkv", source, "all", outputDir)...)
+// Rip writes the single title index of source into outputDir as MKV and
+// returns it with OutputPath set. Streams are copied as-is; no transcoding
+// flag is ever passed. index is the title's Info index: Rip passes the same
+// --minlength=0 as Info, so makemkvcon numbers the titles identically (a
+// non-zero --minlength drops short titles before numbering the rest).
+// Callers rip only the titles Classify says produce output, one call each.
+func (c *Client) Rip(ctx context.Context, source string, index int, outputDir string) (Track, error) {
+	tracks, messages, err := c.run(ctx, "-r", "--cache=1024", "--minlength=0", "mkv", source, strconv.Itoa(index), outputDir)
 	if err != nil {
-		return nil, err
+		return Track{}, err
 	}
 
-	// makemkvcon exits 0 even when some titles failed partway through a rip,
-	// leaving a truncated MKV behind for each; the only record of that is
-	// MSG:5036 ("%1 titles saved, %2 failed"). A file existing on disk is not
+	// makemkvcon exits 0 even when a title failed partway through a rip,
+	// leaving a truncated MKV behind; the only record of that is MSG:5036
+	// ("%1 titles saved, %2 failed"). A file existing on disk is not
 	// evidence it ripped cleanly, so this has to be checked before the
 	// existence check below can be trusted.
 	if text, failed, found := partialRipFailure(messages); found && failed > 0 {
-		return nil, fmt.Errorf("makemkvcon: %s", text)
+		return Track{}, fmt.Errorf("makemkvcon: %s", text)
 	}
 
-	var missing []string
-	for i := range tracks {
-		if tracks[i].OutputFileName == "" {
-			missing = append(missing, fmt.Sprintf("title %d (no output file name reported)", tracks[i].Index))
-			continue
-		}
-		path := filepath.Join(outputDir, tracks[i].OutputFileName)
-		if _, err := os.Stat(path); err != nil {
-			missing = append(missing, tracks[i].OutputFileName)
-			continue
-		}
-		tracks[i].OutputPath = path
+	// makemkvcon reports every title on the disc, not just the one saved.
+	i := slices.IndexFunc(tracks, func(t Track) bool { return t.Index == index })
+	if i < 0 {
+		return Track{}, fmt.Errorf("makemkvcon: title %d not reported", index)
 	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("makemkvcon: expected output missing from %s: %s", outputDir, strings.Join(missing, ", "))
+	t := tracks[i]
+	if t.OutputFileName == "" {
+		return Track{}, fmt.Errorf("makemkvcon: title %d: no output file name reported", index)
 	}
-	return tracks, nil
+	path := filepath.Join(outputDir, t.OutputFileName)
+	if _, err := os.Stat(path); err != nil {
+		return Track{}, fmt.Errorf("makemkvcon: expected output missing from %s: %s", outputDir, t.OutputFileName)
+	}
+	t.OutputPath = path
+	return t, nil
 }
 
 func (c *Client) run(ctx context.Context, args ...string) ([]Track, []message, error) {
@@ -359,6 +352,7 @@ const (
 	attrDuration       = 9
 	attrDiskSizeBytes  = 11
 	attrStreamFlags    = 22
+	attrSegmentsMap    = 26
 	attrOutputFileName = 27
 	attrTreeInfo       = 30
 )
@@ -591,6 +585,8 @@ func applyTitleInfo(titles map[int]*title, fields []string) error {
 			return fmt.Errorf("size: %w", err)
 		}
 		t.SizeBytes = n
+	case attrSegmentsMap:
+		t.SegmentsMap = value
 	case attrOutputFileName:
 		t.OutputFileName = value
 	}

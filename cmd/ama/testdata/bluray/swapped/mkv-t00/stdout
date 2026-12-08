@@ -23,8 +23,8 @@ SINFO:1,1,1,6202,"Audio"
 SINFO:1,1,2,0,"Surround 5.1"
 SINFO:1,1,3,0,"eng"
 SINFO:1,1,22,0,"0"
-PRGC:5018,0,"Saving all titles to MKV files"
+PRGC:5017,0,"Saving to MKV file"
 PRGV:16384,8192,65536
 PRGV:65536,65536,65536
-MSG:5036,0,3,"2 titles saved, 0 failed","%1 titles saved, %2 failed","2","0"
+MSG:5036,0,3,"1 titles saved, 0 failed","%1 titles saved, %2 failed","1","0"
 MSG:5011,0,0,"Operation successfully completed","Operation successfully completed"

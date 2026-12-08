@@ -1,0 +1,7 @@
+# Hand-constructed from internal/bluray/testdata/info_multi_title.txt (menu loops + a commentary shorter than min_track_duration).
+makemkvcon
+-r
+--cache=1024
+--minlength=0
+info
+dev:/dev/sr0

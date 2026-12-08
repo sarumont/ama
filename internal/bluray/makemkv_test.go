@@ -77,6 +77,7 @@ func TestClientInfo(t *testing.T) {
 						// AP_AVStreamFlag_DirectorsComments.
 						{Index: 2, LanguageCode: "eng", Name: "Director's Comments", Flags: 1, HasCommentaryFlag: true},
 					},
+					SegmentsMap:    "800",
 					OutputFileName: "IRON_MAN_3_t00.mkv",
 				},
 				{
@@ -124,7 +125,7 @@ func TestClientInfo(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			runner := &fakeRunner{stdout: fixture(t, tt.fixture)}
-			client := &Client{Runner: runner, MinLengthSeconds: 60}
+			client := &Client{Runner: runner}
 
 			got, err := client.Info(context.Background(), "disc:0")
 			if err != nil {
@@ -138,55 +139,21 @@ func TestClientInfo(t *testing.T) {
 }
 
 // TestClientInfoArgs guards the "Info always reports every title" rule: it
-// it always passes --minlength=0, never MinLengthSeconds, so Classify
-// (internal/bluray/titles.go) sees titles the floor would otherwise filter
-// out before it can apply the commentary-below-minimum precedence rule.
+// always passes --minlength=0, so Classify (internal/bluray/titles.go) sees
+// titles the floor would otherwise filter out before it can apply the
+// commentary-below-minimum precedence rule, and Rip's title numbering
+// matches.
 func TestClientInfoArgs(t *testing.T) {
-	tests := []struct {
-		name      string
-		minLength int
-	}{
-		{name: "nonzero minimum ignored", minLength: 60},
-		{name: "zero minimum", minLength: 0},
+	runner := &fakeRunner{stdout: fixture(t, "info_no_titles.txt")}
+	client := &Client{Runner: runner}
+
+	if _, err := client.Info(context.Background(), "disc:0"); err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	if runner.name != DefaultBinary {
+		t.Errorf("binary = %q, want %q", runner.name, DefaultBinary)
 	}
 	want := []string{"-r", "--cache=1024", "--minlength=0", "info", "disc:0"}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			runner := &fakeRunner{stdout: fixture(t, "info_no_titles.txt")}
-			client := &Client{Runner: runner, MinLengthSeconds: tt.minLength}
-
-			if _, err := client.Info(context.Background(), "disc:0"); err != nil {
-				t.Fatalf("Info: %v", err)
-			}
-			if runner.name != DefaultBinary {
-				t.Errorf("binary = %q, want %q", runner.name, DefaultBinary)
-			}
-			if !reflect.DeepEqual(runner.args, want) {
-				t.Errorf("args = %v, want %v", runner.args, want)
-			}
-		})
-	}
-}
-
-// TestClientRipArgs guards the flip side of TestClientInfoArgs: unlike Info,
-// Rip does apply MinLengthSeconds, so a title Classify would mark skip is
-// never ripped to disk in the first place.
-func TestClientRipArgs(t *testing.T) {
-	dir := t.TempDir()
-	for _, name := range []string{"IRON_MAN_3_t00.mkv", "IRON_MAN_3_t01.mkv"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("mkv"), 0o600); err != nil {
-			t.Fatalf("writing %s: %v", name, err)
-		}
-	}
-	runner := &fakeRunner{stdout: fixture(t, "mkv_success.txt")}
-	client := &Client{Runner: runner, MinLengthSeconds: 60}
-
-	if _, err := client.Rip(context.Background(), "disc:0", dir); err != nil {
-		t.Fatalf("Rip: %v", err)
-	}
-
-	want := []string{"-r", "--cache=1024", "--minlength=60", "mkv", "disc:0", "all", dir}
 	if !reflect.DeepEqual(runner.args, want) {
 		t.Errorf("args = %v, want %v", runner.args, want)
 	}
@@ -339,19 +306,30 @@ func TestClientInfoIgnoresUnknownRecords(t *testing.T) {
 func TestClientRip(t *testing.T) {
 	tests := []struct {
 		name     string
+		index    int
 		present  []string
 		wantErr  bool
 		contains string
 	}{
 		{
-			name:    "all output files written",
-			present: []string{"IRON_MAN_3_t00.mkv", "IRON_MAN_3_t01.mkv"},
+			// makemkvcon reports both titles; only the one asked for is
+			// returned, and only its file needs to exist.
+			name:    "requested title written",
+			index:   1,
+			present: []string{"IRON_MAN_3_t01.mkv"},
 		},
 		{
 			name:     "missing output file",
+			index:    1,
 			present:  []string{"IRON_MAN_3_t00.mkv"},
 			wantErr:  true,
 			contains: "IRON_MAN_3_t01.mkv",
+		},
+		{
+			name:     "title not reported",
+			index:    7,
+			wantErr:  true,
+			contains: "title 7 not reported",
 		},
 	}
 
@@ -364,9 +342,9 @@ func TestClientRip(t *testing.T) {
 				}
 			}
 			runner := &fakeRunner{stdout: fixture(t, "mkv_success.txt")}
-			client := &Client{Runner: runner, MinLengthSeconds: 60}
+			client := &Client{Runner: runner}
 
-			tracks, err := client.Rip(context.Background(), "disc:0", dir)
+			track, err := client.Rip(context.Background(), "disc:0", tt.index, dir)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("Rip succeeded, want error")
@@ -380,7 +358,9 @@ func TestClientRip(t *testing.T) {
 				t.Fatalf("Rip: %v", err)
 			}
 
-			wantArgs := []string{"-r", "--cache=1024", "--minlength=60", "mkv", "disc:0", "all", dir}
+			// --minlength=0, like Info, so the title index means the same
+			// title in both.
+			wantArgs := []string{"-r", "--cache=1024", "--minlength=0", "mkv", "disc:0", "1", dir}
 			if !reflect.DeepEqual(runner.args, wantArgs) {
 				t.Errorf("args = %v, want %v", runner.args, wantArgs)
 			}
@@ -389,32 +369,19 @@ func TestClientRip(t *testing.T) {
 					t.Errorf("transcoding argument %q passed to makemkvcon", arg)
 				}
 			}
-			want := []Track{
-				{
-					Index:           0,
-					Name:            "IRON_MAN_3",
-					DurationSeconds: 7807,
-					SizeBytes:       27958604800,
-					ChapterCount:    25,
-					AudioTrackCount: 1,
-					AudioTracks:     []AudioTrack{{Index: 1, LanguageCode: "eng", Name: "Surround 7.1"}},
-					OutputFileName:  "IRON_MAN_3_t00.mkv",
-					OutputPath:      filepath.Join(dir, "IRON_MAN_3_t00.mkv"),
-				},
-				{
-					Index:           1,
-					Name:            "IRON_MAN_3",
-					DurationSeconds: 659,
-					SizeBytes:       890000000,
-					ChapterCount:    1,
-					AudioTrackCount: 1,
-					AudioTracks:     []AudioTrack{{Index: 1, LanguageCode: "eng", Name: "Surround 5.1"}},
-					OutputFileName:  "IRON_MAN_3_t01.mkv",
-					OutputPath:      filepath.Join(dir, "IRON_MAN_3_t01.mkv"),
-				},
+			want := Track{
+				Index:           1,
+				Name:            "IRON_MAN_3",
+				DurationSeconds: 659,
+				SizeBytes:       890000000,
+				ChapterCount:    1,
+				AudioTrackCount: 1,
+				AudioTracks:     []AudioTrack{{Index: 1, LanguageCode: "eng", Name: "Surround 5.1"}},
+				OutputFileName:  "IRON_MAN_3_t01.mkv",
+				OutputPath:      filepath.Join(dir, "IRON_MAN_3_t01.mkv"),
 			}
-			if !reflect.DeepEqual(tracks, want) {
-				t.Errorf("Rip tracks:\ngot  %+v\nwant %+v", tracks, want)
+			if !reflect.DeepEqual(track, want) {
+				t.Errorf("Rip track:\ngot  %+v\nwant %+v", track, want)
 			}
 		})
 	}
@@ -432,11 +399,11 @@ func TestClientRipPartialFailure(t *testing.T) {
 		}
 	}
 	runner := &fakeRunner{stdout: fixture(t, "mkv_partial_failure.txt")}
-	client := &Client{Runner: runner, MinLengthSeconds: 60}
+	client := &Client{Runner: runner}
 
-	tracks, err := client.Rip(context.Background(), "disc:0", dir)
+	track, err := client.Rip(context.Background(), "disc:0", 0, dir)
 	if err == nil {
-		t.Fatalf("Rip succeeded with %+v, want error", tracks)
+		t.Fatalf("Rip succeeded with %+v, want error", track)
 	}
 	if !strings.Contains(err.Error(), "1 titles saved, 1 failed") {
 		t.Errorf("error %q does not report MSG:5036's failed count", err)
