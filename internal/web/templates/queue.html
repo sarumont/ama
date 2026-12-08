@@ -55,6 +55,15 @@
     {{template "retry-button" .ID}}
   {{end}}
 
+  {{/* Only until the disc is read; handleCancel refuses later cancels. */}}
+  {{if or (eq .Status "identifying") (eq .Status "pending_confirmation") (eq .Status "ripping")}}
+  <p>
+    <button type="button" class="danger" hx-post="/cancel/{{.ID}}"
+      hx-confirm="Cancel this rip? Any rip in progress is stopped and its partial output deleted; the rip is marked canceled and cannot be resumed."
+      hx-on::response-error="alert(event.detail.xhr.responseText)">Cancel rip</button>
+  </p>
+  {{end}}
+
   {{template "warnings" .}}
 {{else}}
   <p class="empty-state">No disc in the drive. Insert a Blu-ray or CD to get started.</p>

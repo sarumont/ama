@@ -1264,6 +1264,45 @@ func TestCanceledRipIsFinished(t *testing.T) {
 	}
 }
 
+// --- POST /cancel/:id --------------------------------------------------------
+
+func TestHandleCancel(t *testing.T) {
+	const id = "33333333-3333-3333-3333-333333333333"
+	tests := []struct {
+		name      string
+		cancelRip func(string) bool
+		wantCode  int
+	}{
+		{"active rip is canceled", func(got string) bool { return got == id }, http.StatusOK},
+		{"not the active rip", func(string) bool { return false }, http.StatusConflict},
+		{"no CancelRip", nil, http.StatusConflict},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := newHandlerTestServer(t, testdataMovies, testdataMusic)
+			srv.cancelRip = tt.cancelRip
+			rec := post(t, srv, "/cancel/"+id, nil)
+			if rec.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tt.wantCode, rec.Body)
+			}
+			wantRedirect := ""
+			if tt.wantCode == http.StatusOK {
+				wantRedirect = "/"
+			}
+			if got := rec.Header().Get("HX-Redirect"); got != wantRedirect {
+				t.Errorf("HX-Redirect = %q, want %q", got, wantRedirect)
+			}
+		})
+	}
+}
+
+func TestQueuePanelOffersCancel(t *testing.T) {
+	srv := newHandlerTestServer(t, testdataMovies, testdataMusic)
+	body := get(t, srv, "/api/queue").Body.String()
+	mustContain(t, body, `hx-post="/cancel/`)
+	mustContain(t, body, "hx-confirm=")
+}
+
 // --- POST /history/:id/retry (#91) ------------------------------------------
 
 // fakeRetrier blocks every rip with blocked (or none, if ""), and records

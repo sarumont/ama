@@ -57,6 +57,9 @@ type daemon struct {
 	// manifest can read status error while its pipeline is still writing
 	// files (recordError does not stop the rip), so the two must not overlap.
 	disc *sync.Mutex
+	// active is the rip in progress, if any; see cancelActive.
+	activeMu sync.Mutex
+	active   *activeRip
 
 	// driveRip is the ID of the manifest the disc now in the drive last went
 	// through: set when handleDisc finishes, cleared on DiscRemoved. It is
@@ -138,7 +141,7 @@ func newDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	if cfg.Radarr.Enabled {
 		d.radarr = radarr.NewRadarr(cfg.Radarr, httpClient)
 	}
-	webServer, err := web.New(web.Options{Config: cfg, Logger: webLog, DiscMu: d.disc, Retrier: d})
+	webServer, err := web.New(web.Options{Config: cfg, Logger: webLog, DiscMu: d.disc, Retrier: d, CancelRip: d.cancelActive})
 	if err != nil {
 		return nil, fmt.Errorf("web: %w", err)
 	}
@@ -366,10 +369,19 @@ func (d *daemon) handleDisc(ctx context.Context, device string, retry *retryOf) 
 	}
 
 	switch mounted.Kind {
-	case disc.KindBluRay:
-		ripID = d.ripBluRay(ctx, device, mounted, retry)
-	case disc.KindCD:
-		ripID = d.ripCD(ctx, device, retry)
+	case disc.KindBluRay, disc.KindCD:
+		ripCtx, cancel := context.WithCancelCause(ctx)
+		d.setActive(&activeRip{cancel: cancel})
+		if mounted.Kind == disc.KindBluRay {
+			ripID = d.ripBluRay(ripCtx, device, mounted, retry)
+		} else {
+			ripID = d.ripCD(ripCtx, device, retry)
+		}
+		d.setActive(nil)
+		cancel(nil)
+		if canceledByUser(ripCtx) {
+			d.ejectIfConfigured(ctx, device)
+		}
 	case disc.KindDVD:
 		d.log.Warn("DVD ripping is out of scope for v1, skipping", "device", device)
 		d.ejectIfConfigured(ctx, device)
@@ -552,6 +564,69 @@ func (d *daemon) markCanceled(path, reason string) {
 	d.log.Warn("rip canceled", "reason", reason, "path", path)
 	if err := manifest.Cancel(path, reason); err != nil {
 		d.log.Error("marking manifest canceled", "path", path, "err", err)
+	}
+}
+
+// errRipCanceled is the cancel cause of a rip canceled from the web UI.
+var errRipCanceled = errors.New("canceled from the web UI")
+
+// activeRip is the rip handleDisc is running. Its context is cancelled with
+// errRipCanceled by cancelActive, which kills makemkvcon/whipper.
+type activeRip struct {
+	id     string // manifest ID; "" until the ripper has written one
+	cancel context.CancelCauseFunc
+}
+
+func (d *daemon) setActive(r *activeRip) {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	d.active = r
+}
+
+// setActiveID records the active rip's manifest ID, so cancelActive cancels
+// only the rip the user asked to.
+func (d *daemon) setActiveID(id string) {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	if d.active != nil {
+		d.active.id = id
+	}
+}
+
+// cancelActive cancels the active rip if its manifest ID is id, reporting
+// whether it did. It is the web UI's Options.CancelRip. Rippers clear the
+// ID once the disc is read, so a rip past that point is not canceled.
+func (d *daemon) cancelActive(id string) bool {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	if d.active == nil || d.active.id == "" || d.active.id != id {
+		return false
+	}
+	d.active.cancel(errRipCanceled)
+	return true
+}
+
+// closeCancelWindow stops cancelActive accepting a cancel for the active rip
+// and reports whether one already landed. Rippers call it once the tool has
+// read the disc: past that point a cancel would only strand ripped media
+// half-processed in the library. A cancel lands only under activeMu while
+// the ID is set, so checking after clearing the ID cannot race one.
+func (d *daemon) closeCancelWindow(ctx context.Context) bool {
+	d.setActiveID("")
+	return canceledByUser(ctx)
+}
+
+// canceledByUser reports whether ctx was cancelled by cancelActive.
+func canceledByUser(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errRipCanceled)
+}
+
+// markIfCanceled marks the manifest at path canceled if ctx was cancelled by
+// cancelActive. Rippers defer it once their manifest exists; any error the
+// cancellation caused on the way out stays recorded alongside.
+func (d *daemon) markIfCanceled(ctx context.Context, path string) {
+	if canceledByUser(ctx) {
+		d.markCanceled(path, errRipCanceled.Error())
 	}
 }
 

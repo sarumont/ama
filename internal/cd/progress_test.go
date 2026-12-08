@@ -3,10 +3,16 @@ package cd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // whipperStdout and whipperStderr imitate whipper 0.10.0's rip output for
@@ -84,5 +90,40 @@ func TestExecRunnerTeesOutput(t *testing.T) {
 	}
 	if string(stdout) != "out" || outTee.String() != "out" || string(stderr) != "err" || errTee.String() != "err" {
 		t.Errorf("stdout=%q tee=%q stderr=%q tee=%q", stdout, outTee.String(), stderr, errTee.String())
+	}
+}
+
+// Canceling a rip must stop whipper's whole process tree (its cdparanoia
+// children) promptly and remove whatever it left in its TMPDIR.
+func TestExecRunnerCancelKillsGroupAndCleansTemp(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	stdout, _, err := ExecRunner{ConfigHome: t.TempDir()}.RunCapture(ctx, "sh", "-c",
+		`echo "$TMPDIR"; echo wav > "$TMPDIR/track01.whipper.wav"; sleep 60 & echo $!; wait`)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("took %v to return after cancel", took)
+	}
+	lines := strings.Fields(string(stdout))
+	if len(lines) != 2 {
+		t.Fatalf("stdout = %q, want TMPDIR and child pid", stdout)
+	}
+	if _, err := os.Stat(lines[0]); !os.IsNotExist(err) {
+		t.Errorf("TMPDIR %s still present (err %v)", lines[0], err)
+	}
+	pid, err := strconv.Atoi(lines[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(2 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("child %d still running after cancel", pid)
+		}
 	}
 }

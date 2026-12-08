@@ -290,3 +290,32 @@ func TestApplyCDLookup(t *testing.T) {
 		})
 	}
 }
+
+func TestRemovePartialCD(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "Artist", "Album")
+	manifestPath := filepath.Join(dir, "Album.manifest.json")
+	keep := []string{manifestPath, manifest.LogPath(manifestPath)}
+	drop := []string{filepath.Join(dir, "01. Artist - Track.flac"), filepath.Join(dir, "Artist - Album.cue")}
+	for _, p := range append(keep, drop...) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := removePartialCD(manifestPath); err != nil {
+		t.Fatalf("removePartialCD: %v", err)
+	}
+	for _, p := range keep {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s removed: %v", filepath.Base(p), err)
+		}
+	}
+	for _, p := range drop {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s still present (err %v)", filepath.Base(p), err)
+		}
+	}
+}

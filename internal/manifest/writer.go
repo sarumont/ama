@@ -263,10 +263,14 @@ func (m *Manifest) AddError(message string) {
 }
 
 // Cancel moves the manifest at path to StatusCanceled, recording reason as a
-// warning, as its own Update. Same calling rules as the package-level
-// AddError.
+// warning, as its own Update. A complete rip is left alone: a cancel that
+// raced the rip's finish is too late. Same calling rules as the
+// package-level AddError.
 func Cancel(path, reason string) error {
 	return Update(path, func(m *Manifest) error {
+		if m.Status == StatusComplete {
+			return nil
+		}
 		m.AddWarning(reason)
 		m.Status = StatusCanceled
 		return nil

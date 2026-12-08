@@ -1502,3 +1502,22 @@ func joinNonEmpty(sep string, parts ...string) string {
 	}
 	return strings.Join(out, sep)
 }
+
+// --- Cancel rip ("POST /cancel/:id") ----------------------------------------
+
+// handleCancel handles "POST /cancel/:id" — sent by queue.html's Cancel
+// button after a confirmation dialog: cancels the in-progress rip (killing
+// makemkvcon/whipper) via Options.CancelRip. The daemon then marks the
+// manifest canceled and the queue's polling picks that up; this answers 200
+// with HX-Redirect to the queue, or 409 if id is not the rip in progress or
+// is past ripping (see cancelActive).
+func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if s.cancelRip == nil || !s.cancelRip(id) {
+		http.Error(w, "This rip is not in progress, or has already been read from the disc; nothing was canceled.", http.StatusConflict)
+		return
+	}
+	s.log.Info("rip cancel requested", "id", id)
+	w.Header().Set("HX-Redirect", "/")
+	w.WriteHeader(http.StatusOK)
+}

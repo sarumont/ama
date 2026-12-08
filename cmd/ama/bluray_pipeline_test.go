@@ -98,6 +98,12 @@ type fakeMakeMKV struct {
 	// onInfo, if set, runs when makemkvcon info is invoked; a non-nil error
 	// is returned in place of the recorded output.
 	onInfo func() error
+	// ripStarted, if set, makes makemkvcon mkv hang like a wedged drive: it
+	// writes a partial title, closes ripStarted and blocks until ctx is
+	// cancelled.
+	ripStarted chan struct{}
+	// onRipDone, if set, runs as a successful makemkvcon mkv is returning.
+	onRipDone func()
 }
 
 var outputFileRecord = regexp.MustCompile(`^TINFO:\d+,27,0,"(.+)"$`)
@@ -115,6 +121,17 @@ func (f *fakeMakeMKV) Run(ctx context.Context, name string, onLine func([]byte) 
 		stage = "makemkvcon mkv"
 	}
 	f.stages.observe(stage)
+	if staging != "" && f.ripStarted != nil {
+		if err := os.MkdirAll(staging, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(staging, "partial.mkv"), []byte("partial"), 0o644); err != nil {
+			return err
+		}
+		close(f.ripStarted)
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if staging == "" && f.onInfo != nil {
 		if err := f.onInfo(); err != nil {
 			return err
@@ -139,6 +156,9 @@ func (f *fakeMakeMKV) Run(ctx context.Context, name string, onLine func([]byte) 
 		if lerr := onLine(line); lerr != nil {
 			return lerr
 		}
+	}
+	if staging != "" && f.onRipDone != nil {
+		f.onRipDone()
 	}
 	return err
 }
@@ -416,6 +436,15 @@ func TestRipBluRayPipeline(t *testing.T) {
 		// removeWhilePending pulls the disc (via a fake detector) once the
 		// pipeline asks for confirmation.
 		removeWhilePending bool
+		// cancelDuringRip hangs makemkvcon mkv and cancels it via
+		// cancelActive, as the web UI's Cancel button does.
+		cancelDuringRip bool
+		// cancelWhilePending cancels via cancelActive once the pipeline
+		// asks for confirmation.
+		cancelWhilePending bool
+		// cancelAsRipEnds cancels via cancelActive as a successful
+		// makemkvcon mkv returns, before the pipeline closes the window.
+		cancelAsRipEnds bool
 		// retry runs the pipeline as a retry (#91) of an errored Iron Man 3
 		// rip the user confirmed; retryOtherDisc gives that rip a different
 		// disc label than the disc in the drive.
@@ -563,6 +592,45 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantTMDB:           true,
 		},
 		{
+			// #99: a wedged rip canceled from the web UI stops, leaves no
+			// staging behind and is marked canceled.
+			name:            "canceled during rip",
+			fixture:         "standard",
+			discTitle:       "Iron Man 3",
+			threshold:       &autoConfirm,
+			cancelDuringRip: true,
+			wantStatus:      manifest.StatusCanceled,
+			wantStages:      []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
+			wantWarnings:    []string{"canceled from the web UI"},
+			wantErrors:      []string{"ripping: makemkvcon: context canceled"},
+			wantDir:         ironMan3Dir,
+			wantTMDB:        true,
+		},
+		{
+			name:               "canceled while pending",
+			fixture:            "standard",
+			discTitle:          "Iron Man 3",
+			cancelWhilePending: true,
+			wantStatus:         manifest.StatusCanceled,
+			wantStages:         []string{"makemkvcon info:identifying"},
+			wantWarnings:       []string{"canceled from the web UI"},
+			wantTMDB:           true,
+		},
+		{
+			// A cancel accepted as makemkvcon finished still discards the
+			// rip: nothing reaches the library.
+			name:            "canceled as rip ends",
+			fixture:         "standard",
+			discTitle:       "Iron Man 3",
+			threshold:       &autoConfirm,
+			cancelAsRipEnds: true,
+			wantStatus:      manifest.StatusCanceled,
+			wantStages:      []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
+			wantWarnings:    []string{"canceled from the web UI"},
+			wantDir:         ironMan3Dir,
+			wantTMDB:        true,
+		},
+		{
 			// The first failed runtime lookup stops the rest; the rip goes on.
 			name:           "TMDB runtime rate limited",
 			fixture:        "standard",
@@ -704,6 +772,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 					return applyConfirmation(path, *tt.confirm)
 				}
 			}
+			if tt.cancelDuringRip {
+				makemkv.ripStarted = make(chan struct{})
+			}
 			d := &daemon{
 				cfg: cfg,
 				log: log,
@@ -764,11 +835,27 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 
 			mounted := disc.MountedDisc{Kind: disc.KindBluRay, Root: writeBDMV(t, tt.discTitle)}
+			// As handleDisc does, so cancelActive can reach the rip.
+			ripCtx, cancelRip := context.WithCancelCause(ctx)
+			defer cancelRip(nil)
+			d.setActive(&activeRip{cancel: cancelRip})
+			cancelByUser := func() {
+				m, _ := findManifest(t, movies)
+				if d.cancelActive("some-other-rip") {
+					t.Error("cancelActive canceled a rip with a different id")
+				}
+				if !d.cancelActive(m.ID) {
+					t.Error("cancelActive did not cancel the active rip")
+				}
+			}
+			if tt.cancelAsRipEnds {
+				makemkv.onRipDone = cancelByUser
+			}
 			done := make(chan struct{})
 			var gotID string
 			go func() {
 				defer close(done)
-				gotID = d.ripBluRay(ctx, testDevice, mounted, retry)
+				gotID = d.ripBluRay(ripCtx, testDevice, mounted, retry)
 			}()
 			// Registered after the TempDirs, so it runs before their removal:
 			// a test that fails early still stops the pipeline first.
@@ -779,6 +866,18 @@ func TestRipBluRayPipeline(t *testing.T) {
 			if tt.removeWhilePending {
 				waitForPending(t, ctx, movies)
 				drive.set(disc.StatusNoDisc)
+			}
+			if tt.cancelDuringRip {
+				select {
+				case <-makemkv.ripStarted:
+				case <-ctx.Done():
+					t.Fatal("rip never started")
+				}
+				cancelByUser()
+			}
+			if tt.cancelWhilePending {
+				waitForPending(t, ctx, movies)
+				cancelByUser()
 			}
 			select {
 			case <-done:
@@ -799,6 +898,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 
 			m, path := findManifest(t, movies)
+			if tt.wantStatus == manifest.StatusComplete && d.cancelActive(m.ID) {
+				t.Error("cancelActive accepted a cancel after the disc was read")
+			}
 			wantID := m.ID
 			switch {
 			case tt.retryOtherDisc, tt.removeWhilePending:
@@ -833,7 +935,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			switch {
 			case tt.confirm != nil, tt.retry:
 				wantConfirmedBy = "user"
-			case tt.removeWhilePending:
+			case tt.removeWhilePending, tt.cancelWhilePending:
 				wantConfirmedBy = ""
 			case tt.failInfo:
 				wantConfirmedBy = ""

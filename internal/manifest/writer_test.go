@@ -780,3 +780,24 @@ func TestLogPathNotMatchedByWhipperLogGlob(t *testing.T) {
 		t.Errorf("LogPath %q matches *.log; whipper would refuse to rip into its directory", got)
 	}
 }
+
+// A cancel that races the rip's finish must not undo a complete rip.
+func TestCancelLeavesCompleteAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rip.manifest.json")
+	if err := Write(path, New(DiscTypeCD, "/dev/sr0")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if err := SetStatus(path, StatusComplete); err != nil {
+		t.Fatalf("SetStatus: %v", err)
+	}
+	if err := Cancel(path, "canceled from the web UI"); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	m, err := Read(path)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if m.Status != StatusComplete || len(m.Warnings) != 0 {
+		t.Errorf("status = %q, warnings = %v; want complete with no warnings", m.Status, m.Warnings)
+	}
+}

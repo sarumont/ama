@@ -58,6 +58,10 @@ type Options struct {
 	// TryLocks it for the whole deletion and is refused (409) if it is held.
 	// nil gives the server a private mutex (never busy).
 	DiscMu *sync.Mutex
+	// CancelRip cancels the in-progress rip whose manifest ID is id,
+	// reporting false if that rip is not the one in progress. nil: nothing
+	// can be canceled.
+	CancelRip func(id string) bool
 	// Retrier re-runs errored rips (#91). nil disables retrying.
 	Retrier Retrier
 }
@@ -79,11 +83,13 @@ type Server struct {
 	log   *slog.Logger
 	disc  *sync.Mutex
 	retry Retrier
-	pages map[string]*template.Template
-	mux   *http.ServeMux
-	http  *http.Server
-	ready chan struct{}
-	addr  string
+	// cancelRip is Options.CancelRip.
+	cancelRip func(id string) bool
+	pages     map[string]*template.Template
+	mux       *http.ServeMux
+	http      *http.Server
+	ready     chan struct{}
+	addr      string
 	// toolWarnings are shown as a banner on every page; see SetToolWarnings.
 	toolWarnings []string
 }
@@ -112,11 +118,12 @@ func New(opts Options) (*Server, error) {
 	}
 
 	s := &Server{
-		cfg:   opts.Config,
-		log:   logger,
-		disc:  disc,
-		retry: opts.Retrier,
-		ready: make(chan struct{}),
+		cfg:       opts.Config,
+		log:       logger,
+		disc:      disc,
+		retry:     opts.Retrier,
+		cancelRip: opts.CancelRip,
+		ready:     make(chan struct{}),
 	}
 	pages, err := loadTemplates(templateFS, template.FuncMap{
 		"toolWarnings": func() []string { return s.toolWarnings },
@@ -184,7 +191,7 @@ func (s *Server) routes() *http.ServeMux {
 	// User actions (#23) — the only writes docs/CLAUDE.md's "Web UI is
 	// read-mostly" allows: confirm disc ID, override a track's role, set a
 	// forced subtitle track, delete a finished rip (#77), retry a failed rip
-	// (#91).
+	// (#91), cancel the rip in progress (#99).
 	mux.HandleFunc("POST /confirm/{id}", s.handleConfirmSubmit)
 	mux.HandleFunc("POST /api/tracks/{id}/{index}/role", s.handleTrackRole)
 	mux.HandleFunc("POST /api/subtitles/{id}/{stream_index}/forced", s.handleSubtitleForced)
@@ -193,6 +200,8 @@ func (s *Server) routes() *http.ServeMux {
 	// cross-origin (CSRF) requests.
 	mux.Handle("DELETE /history/{id}", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleDelete)))
 	mux.Handle("POST /history/{id}/retry", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleRetry)))
+	// The manual escape valve for a wedged rip (#99); also CSRF-protected.
+	mux.Handle("POST /cancel/{id}", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleCancel)))
 
 	// Vendored assets, served locally so the box can be offline.
 	mux.Handle("GET /static/", staticHandler())
