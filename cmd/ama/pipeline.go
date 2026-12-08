@@ -254,6 +254,18 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		}
 	}
 
+	// A failed feature fails the rip (#96); any other failed title is
+	// recorded below and the rip carries on without it.
+	for _, t := range rippedTracks {
+		if t.RipError == "" {
+			continue
+		}
+		if sourceIndex, ok := ripToSource[t.Index]; ok && classByIndex[sourceIndex].Role == bluray.RoleFeature {
+			recordError(path, d.log, "ripping", fmt.Errorf("main feature (title %d) failed: %s", sourceIndex, t.RipError))
+			return
+		}
+	}
+
 	var manifestTracks []manifest.Track
 	var mainFeaturePath, mainFeatureRel string
 	rippedIndex := make(map[int]bool, len(rippedTracks))
@@ -270,6 +282,30 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 			continue
 		}
 
+		var edition *string
+		if cls.Edition != "" {
+			e := cls.Edition
+			edition = &e
+		}
+		index, size, audioCount, chapters := sourceIndex, t.SizeBytes, t.AudioTrackCount, t.ChapterCount
+		track := manifest.Track{
+			MakeMKVIndex:    &index,
+			SizeBytes:       &size,
+			AudioTrackCount: &audioCount,
+			ChapterCount:    &chapters,
+			Role:            manifest.Role(cls.Role),
+			RoleReason:      cls.Reason,
+			Edition:         edition,
+			Status:          manifest.TrackStatusOK,
+			DurationSeconds: t.DurationSeconds,
+		}
+		if t.RipError != "" {
+			track.Status, track.Error = manifest.TrackStatusFailed, t.RipError
+			manifestTracks = append(manifestTracks, track)
+			recordWarning(path, d.log, fmt.Sprintf("title %d (%s) failed to rip: %s", sourceIndex, cls.Role, t.RipError))
+			continue
+		}
+
 		relName := outputFileName(base, sourceIndex, cls)
 		dest := filepath.Join(dir, relName)
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
@@ -281,23 +317,8 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 			continue
 		}
 
-		var edition *string
-		if cls.Edition != "" {
-			e := cls.Edition
-			edition = &e
-		}
-		index, size, audioCount, chapters := sourceIndex, t.SizeBytes, t.AudioTrackCount, t.ChapterCount
-		manifestTracks = append(manifestTracks, manifest.Track{
-			MakeMKVIndex:    &index,
-			SizeBytes:       &size,
-			AudioTrackCount: &audioCount,
-			ChapterCount:    &chapters,
-			Role:            manifest.Role(cls.Role),
-			RoleReason:      cls.Reason,
-			Edition:         edition,
-			DurationSeconds: t.DurationSeconds,
-			OutputFile:      relName,
-		})
+		track.OutputFile = relName
+		manifestTracks = append(manifestTracks, track)
 		if cls.Role == bluray.RoleFeature {
 			mainFeaturePath, mainFeatureRel = dest, relName
 		}

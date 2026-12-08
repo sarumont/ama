@@ -113,7 +113,7 @@
   {{if .Tracks}}
   <table>
     {{if eq .Manifest.Disc.Type "bluray"}}
-    <thead><tr><th>Index</th><th>Duration</th><th>Size</th><th>Role</th><th>Reason</th><th>Output</th><th>Override role</th></tr></thead>
+    <thead><tr><th>Index</th><th>Duration</th><th>Size</th><th>Role</th><th>Reason</th><th>Status</th><th>Output</th><th>Override role</th></tr></thead>
     <tbody>
       {{range .Tracks}}{{template "track-row" .}}{{end}}
     </tbody>
@@ -162,12 +162,13 @@
   inline by the range loops above.
 */}}
 {{define "track-row"}}
-<tr{{if .Flagged}} class="row-flagged"{{end}}>
+<tr{{if eq .Status "failed"}} class="row-error"{{else if .Flagged}} class="row-flagged"{{end}}>
   <td>{{.IndexDisplay}}</td>
   <td>{{.DurationDisplay}}</td>
   <td>{{.SizeDisplay}}</td>
   <td>{{.Role}}{{if .Flagged}} <span class="flag">Needs review — alternate cut</span>{{end}}</td>
   <td>{{.RoleReason}}</td>
+  <td>{{if eq .Status "failed"}}<span class="flag">Failed</span> {{.Error}}{{else}}ok{{end}}</td>
   <td>{{.OutputFile}}</td>
   <td>
     {{if .Locked}}

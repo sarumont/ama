@@ -384,6 +384,8 @@ func applyConfirmation(path string, c confirmation) error {
 	})
 }
 
+// wantTrack is one expected manifest track. An empty file means the title
+// failed to rip: it must be marked failed, with an error and no output.
 type wantTrack struct {
 	role  manifest.Role
 	index int
@@ -556,19 +558,36 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantProcessed: true,
 		},
 		{
-			// Current behaviour, not the goal: MSG:5036 reporting one failed
-			// title fails the whole rip (#96), and the staging dir is left
-			// behind (#95). Flip wantStatus/wantStaging when those land.
-			name:        "partial rip",
-			fixture:     "partial",
-			discTitle:   "Iron Man 3",
-			threshold:   &autoConfirm,
-			wantStatus:  manifest.StatusError,
-			wantStages:  []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
-			wantErrors:  []string{"ripping: makemkvcon: 1 titles saved, 1 failed"},
-			wantDir:     ironMan3Dir,
-			wantTMDB:    true,
-			wantStaging: true,
+			// #96: an extra failing leaves a complete rip with the feature,
+			// the extra marked failed and a warning naming it.
+			name:       "partial rip, extra failed",
+			fixture:    "partial",
+			discTitle:  "Iron Man 3",
+			threshold:  &autoConfirm,
+			wantStatus: manifest.StatusComplete,
+			wantStages: stagesFullRip,
+			wantTracks: []wantTrack{
+				{manifest.RoleFeature, 0, ironMan3Dir + ".mkv"},
+				{manifest.RoleExtra, 1, ""},
+			},
+			wantWarnings:  []string{"title 1 (extra) failed to rip: Failed to save title 1"},
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
+			// #96: the feature failing still fails the rip.
+			name:       "partial rip, feature failed",
+			fixture:    "partial-feature",
+			discTitle:  "Iron Man 3",
+			threshold:  &autoConfirm,
+			wantStatus: manifest.StatusError,
+			wantStages: []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
+			wantErrors: []string{"ripping: main feature (title 0) failed: Failed to save title 0"},
+			wantDir:    ironMan3Dir,
+			wantTMDB:   true,
 		},
 		{
 			// Title info is read at insertion; a different disc by rip time
@@ -1020,6 +1039,15 @@ func TestRipBluRayPipeline(t *testing.T) {
 						idx = *got.MakeMKVIndex
 					}
 					t.Errorf("track %d = {%s %d %q}, want {%s %d %q}", i, got.Role, idx, got.OutputFile, want.role, want.index, want.file)
+				}
+				if want.file == "" {
+					if got.Status != manifest.TrackStatusFailed || got.Error == "" {
+						t.Errorf("track %d status = %q, error = %q, want failed with an error", i, got.Status, got.Error)
+					}
+					continue
+				}
+				if got.Status != manifest.TrackStatusOK || got.Error != "" {
+					t.Errorf("track %d status = %q, error = %q, want ok", i, got.Status, got.Error)
 				}
 				if _, err := os.Stat(filepath.Join(dir, want.file)); err != nil {
 					t.Errorf("track %d output missing: %v", i, err)

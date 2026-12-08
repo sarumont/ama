@@ -420,26 +420,96 @@ func TestClientRip(t *testing.T) {
 	}
 }
 
-// TestClientRipPartialFailure guards against makemkvcon exiting 0 while
-// MSG:5036 reports that some titles failed partway through: the output files
-// it did manage to write (however truncated) still exist on disk, so the
-// file-existence check alone would call this a successful rip.
+// TestClientRipPartialFailure covers makemkvcon exiting 0 while MSG:5036
+// reports that some titles failed partway through (#96). The output files it
+// did manage to write still exist on disk, so the failed titles have to be
+// named by MSG:5003 or a missing file; when that evidence does not match
+// MSG:5036's count, the rip fails rather than guessing.
 func TestClientRipPartialFailure(t *testing.T) {
-	dir := t.TempDir()
-	for _, name := range []string{"IRON_MAN_3_t00.mkv", "IRON_MAN_3_t01.mkv"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("mkv"), 0o600); err != nil {
-			t.Fatalf("writing %s: %v", name, err)
-		}
-	}
-	runner := &fakeRunner{stdout: fixture(t, "mkv_partial_failure.txt")}
-	client := &Client{Runner: runner, MinLengthSeconds: 60}
+	const (
+		feature = "IRON_MAN_3_t00.mkv"
+		extra   = "IRON_MAN_3_t01.mkv"
+	)
+	saveFailed := `MSG:5003,0,2,"Failed to save title 1 to file /out/IRON_MAN_3_t01.mkv","Failed to save title %1 to file %2","1","/out/IRON_MAN_3_t01.mkv"` + "\n"
 
-	tracks, err := client.Rip(context.Background(), "disc:0", dir)
-	if err == nil {
-		t.Fatalf("Rip succeeded with %+v, want error", tracks)
+	tests := []struct {
+		name      string
+		present   []string // output files written
+		extraLine string
+		// wantFailed maps a failed title's output file to a substring of its
+		// RipError; every other title must have ripped cleanly.
+		wantFailed map[string]string
+		wantErr    string
+	}{
+		{
+			name:       "extra missing",
+			present:    []string{feature},
+			wantFailed: map[string]string{extra: "missing"},
+		},
+		{
+			name:       "feature missing",
+			present:    []string{extra},
+			wantFailed: map[string]string{feature: "missing"},
+		},
+		{
+			name:       "extra named by MSG:5003",
+			present:    []string{feature, extra},
+			extraLine:  saveFailed,
+			wantFailed: map[string]string{extra: "Failed to save title 1"},
+		},
+		{
+			// A truncated file left on disk is not evidence on its own.
+			name:    "no evidence",
+			present: []string{feature, extra},
+			wantErr: "1 titles saved, 1 failed: could not tell which titles failed: 0 named",
+		},
+		{
+			name:    "too much evidence",
+			wantErr: "1 titles saved, 1 failed: could not tell which titles failed: 2 named",
+		},
 	}
-	if !strings.Contains(err.Error(), "1 titles saved, 1 failed") {
-		t.Errorf("error %q does not report MSG:5036's failed count", err)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range tt.present {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("mkv"), 0o600); err != nil {
+					t.Fatalf("writing %s: %v", name, err)
+				}
+			}
+			stdout := append([]byte(tt.extraLine), fixture(t, "mkv_partial_failure.txt")...)
+			client := &Client{Runner: &fakeRunner{stdout: stdout}, MinLengthSeconds: 60}
+
+			tracks, err := client.Rip(context.Background(), "disc:0", dir)
+			if tt.wantErr != "" {
+				if err == nil {
+					t.Fatalf("Rip succeeded with %+v, want error", tracks)
+				}
+				if !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("error %q does not contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Rip: %v", err)
+			}
+			if len(tracks) != 2 {
+				t.Fatalf("got %d tracks, want 2", len(tracks))
+			}
+			for _, track := range tracks {
+				want, failed := tt.wantFailed[track.OutputFileName]
+				switch {
+				case failed && !strings.Contains(track.RipError, want):
+					t.Errorf("%s RipError = %q, want it to contain %q", track.OutputFileName, track.RipError, want)
+				case failed && track.OutputPath != "":
+					t.Errorf("failed %s has OutputPath %q, want none", track.OutputFileName, track.OutputPath)
+				case !failed && track.RipError != "":
+					t.Errorf("%s RipError = %q, want none", track.OutputFileName, track.RipError)
+				case !failed && track.OutputPath != filepath.Join(dir, track.OutputFileName):
+					t.Errorf("%s OutputPath = %q, want it in %s", track.OutputFileName, track.OutputPath, dir)
+				}
+			}
+		})
 	}
 }
 

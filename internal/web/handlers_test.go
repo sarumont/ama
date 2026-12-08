@@ -421,6 +421,16 @@ func TestHandleHistoryFlagsWarningsOnCompleteRip(t *testing.T) {
 	mustContain(t, body, "low identification confidence")
 }
 
+func TestHandleConfirmShowsFailedTrack(t *testing.T) {
+	// #96: a complete rip whose extra failed shows that track as failed,
+	// with MakeMKV's reason, and the feature as ok.
+	srv := newHandlerTestServer(t, testdataMovies+"/Warned Movie (2019)", "")
+	body := get(t, srv, "/confirm/66666666-6666-6666-6666-666666666666").Body.String()
+	mustContain(t, body, `<tr class="row-error">`)
+	mustContain(t, body, `<span class="flag">Failed</span> Failed to save title 1`)
+	mustContain(t, body, "<td>ok</td>")
+}
+
 // --- GET /api/queue ----------------------------------------------------------
 
 func TestHandleQueuePanelFragment(t *testing.T) {

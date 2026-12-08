@@ -59,8 +59,13 @@ type Track struct {
 	AudioTracks []AudioTrack
 	// OutputFileName is the file name MakeMKV writes for this title.
 	OutputFileName string
-	// OutputPath is the full path to the ripped file. Only Rip sets it.
+	// OutputPath is the full path to the ripped file. Only Rip sets it, and
+	// only for a title that ripped cleanly.
 	OutputPath string
+	// RipError is empty unless Rip found this title among the ones MakeMKV
+	// reported as failed; it then says why, and OutputPath is left empty
+	// because whatever MakeMKV left on disk is not a usable copy.
+	RipError string
 }
 
 // AudioTrack is one audio stream of a Track.
@@ -258,6 +263,11 @@ func (c *Client) Info(ctx context.Context, source string) ([]Track, error) {
 // ever passed. Unlike Info, this does apply MinLengthSeconds: ripping a title
 // only for Classify to mark it skip wastes disk I/O Info's enumeration does
 // not cost.
+//
+// A rip where only some titles failed still succeeds: each failed title is
+// returned with RipError set (see failedTitles for how they are told apart)
+// so the caller can decide whether the rip as a whole is still worth
+// keeping. Rip only fails outright when it cannot tell which titles failed.
 func (c *Client) Rip(ctx context.Context, source, outputDir string) ([]Track, error) {
 	args := []string{"-r", "--cache=1024"}
 	if c.MinLengthSeconds >= 0 {
@@ -269,16 +279,25 @@ func (c *Client) Rip(ctx context.Context, source, outputDir string) ([]Track, er
 	}
 
 	// makemkvcon exits 0 even when some titles failed partway through a rip,
-	// leaving a truncated MKV behind for each; the only record of that is
+	// leaving a truncated MKV behind for each; the only summary of that is
 	// MSG:5036 ("%1 titles saved, %2 failed"). A file existing on disk is not
-	// evidence it ripped cleanly, so this has to be checked before the
-	// existence check below can be trusted.
+	// evidence it ripped cleanly, so the failed titles have to be picked out
+	// before the existence check below can be trusted.
 	if text, failed, found := partialRipFailure(messages); found && failed > 0 {
-		return nil, fmt.Errorf("makemkvcon: %s", text)
+		reasons, err := failedTitles(tracks, messages, outputDir, failed)
+		if err != nil {
+			return nil, fmt.Errorf("makemkvcon: %s: %w", text, err)
+		}
+		for i, reason := range reasons {
+			tracks[i].RipError = reason
+		}
 	}
 
 	var missing []string
 	for i := range tracks {
+		if tracks[i].RipError != "" {
+			continue
+		}
 		if tracks[i].OutputFileName == "" {
 			missing = append(missing, fmt.Sprintf("title %d (no output file name reported)", tracks[i].Index))
 			continue
@@ -426,6 +445,51 @@ func partialRipFailure(messages []message) (text string, failed int, found bool)
 		return m.text, n, true
 	}
 	return "", 0, false
+}
+
+// msgTitleSaveFailed is MSG:5003, "Failed to save title %1 to file %2": the
+// per-title record MakeMKV emits when a title fails partway through. The
+// second parameter is the output file's path.
+const msgTitleSaveFailed = 5003
+
+// failedTitles works out which of tracks are the failed titles MSG:5036
+// counted, returning a reason keyed by position in tracks. MSG:5036 has only
+// counts, so the titles are picked out by evidence that names one: a
+// per-title MSG:5003 naming its output file, or that output file missing
+// from disk. A file's size is deliberately not used: MakeMKV's size estimate
+// is not exact, so a short good title and a nearly complete failed one can
+// trade places and keep a truncated feature as ok. If the evidence does not
+// add up to exactly failed titles there is no telling which are bad, so that
+// is an error rather than a guess — keeping a truncated title, or dropping a
+// good one, would both be worse than failing the rip.
+func failedTitles(tracks []Track, messages []message, outputDir string, failed int) (map[int]string, error) {
+	byFile := make(map[string]int, len(tracks))
+	for i, t := range tracks {
+		if t.OutputFileName != "" {
+			byFile[t.OutputFileName] = i
+		}
+	}
+	reasons := map[int]string{}
+	for _, m := range messages {
+		if m.code != msgTitleSaveFailed || len(m.params) < 2 {
+			continue
+		}
+		if i, ok := byFile[filepath.Base(m.params[1])]; ok {
+			reasons[i] = m.text
+		}
+	}
+	for name, i := range byFile {
+		if _, ok := reasons[i]; ok {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(outputDir, name)); err != nil {
+			reasons[i] = "output file " + name + " missing"
+		}
+	}
+	if len(reasons) != failed {
+		return nil, fmt.Errorf("could not tell which titles failed: %d named", len(reasons))
+	}
+	return reasons, nil
 }
 
 // stream accumulates the SINFO attributes of one stream.

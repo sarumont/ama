@@ -1,4 +1,4 @@
-# Hand-constructed (MSG:5036 reports 1 failed). STAGING stands for the per-rip staging dir.
+# Hand-constructed (MSG:5036 reports 1 failed; MSG:5003 names the extra, t01). STAGING stands for the per-rip staging dir.
 makemkvcon
 -r
 --cache=1024
