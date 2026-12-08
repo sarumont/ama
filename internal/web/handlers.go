@@ -576,13 +576,13 @@ const msgConfirmCanceled = "This rip was canceled; it can no longer be confirmed
 // passed to manifest.Update in handleTrackRole/handleSubtitleForced to
 // distinguish "no such index" from a generic write failure, so the HTTP
 // handler can answer 404 instead of 500. errManifestLocked is the same for
-// the isLocked rejection (409) — see "Locking after handoff" above. All
+// the overridesLocked rejection (409) — see "Locking after handoff" above. All
 // three are checked with errors.Is because manifest.Update wraps whatever
 // its callback returns with fmt.Errorf("...: %w", err).
 var (
 	errTrackNotFound    = errors.New("no track with that index")
 	errSubtitleNotFound = errors.New("no subtitle stream with that index")
-	errManifestLocked   = errors.New("manifest is finished; overrides are locked")
+	errManifestLocked   = errors.New("overrides are locked")
 )
 
 // validRoles is the set handleTrackRole accepts, per docs/MANIFEST.md's
