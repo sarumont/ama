@@ -177,7 +177,7 @@ Then `docker compose pull && docker compose up -d`.
 
 | Arg | Default | Purpose |
 |---|---|---|
-| `AMA_VERSION` | *(empty)* | Version stamped into `ama --version` and manifests' `ama_version`; CI sets it to the release version. Empty keeps the built-in default |
+| `AMA_VERSION` | *(empty)* | Version stamped into `ama --version` and manifests' `ama_version`; CI sets it to the release version. Empty builds report `0.0.0-dev` |
 | `MAKEMKV_VERSION` | `2.0.0` | MakeMKV beta builds expire ~60 days after release — bump this and rebuild when `makemkvcon` reports an expired version |
 | `TESSERACT_LANGS` | `eng osd fra deu spa ita jpn` | Tesseract language packs bundled into the image |
 | `PGSRIP_VERSION` | `0.1.12` | pgsrip release used for PGS → SRT |

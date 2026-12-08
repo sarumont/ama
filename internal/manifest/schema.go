@@ -39,8 +39,10 @@ import (
 )
 
 // Version is stamped into every manifest as ama_version. It is a variable so a
-// release build can override it with -ldflags.
-var Version = "0.1.0"
+// release build can override it with -ldflags (the Dockerfile's AMA_VERSION,
+// set by CI to the release version, #73); unstamped builds report a dev
+// version rather than passing as a release.
+var Version = "0.0.0-dev"
 
 // Status is the lifecycle state of a rip.
 type Status string

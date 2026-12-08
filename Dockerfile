@@ -69,7 +69,7 @@ RUN go mod download
 COPY . .
 # Release version for `ama --version` and manifests' ama_version (#73). CI
 # passes the version scripts/next-version.sh computes; left empty, the binary
-# keeps manifest.Version's default.
+# reports manifest.Version's default, 0.0.0-dev.
 ARG AMA_VERSION=
 RUN ldflags='-s -w'; \
     if [ -n "$AMA_VERSION" ]; then \
