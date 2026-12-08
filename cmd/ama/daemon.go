@@ -389,10 +389,12 @@ func (d *daemon) handleDisc(ctx context.Context, device string, retry *retryOf) 
 // ripDisc runs a Blu-ray or CD rip as the active (cancelable) rip and returns
 // its ID, as ripBluRay and ripCD do. Once the rip has finished — complete,
 // errored, or canceled from the web UI — it ejects the disc if
-// disc.eject_on_complete is set (#113). It does not eject when the disc has
-// already left the drive (the ripper returned no ID; another disc may now be
-// in it) or when ctx was cancelled by shutdown, which leaves the rip
-// unfinished.
+// disc.eject_on_complete is set (#113). It does not eject when the ripper
+// returned no ID — the disc left the drive (another may now be in it), the
+// disc in the drive is not the retried rip's, or no manifest could be
+// written — or when ctx was cancelled by shutdown, which leaves the rip
+// unfinished. Ejecting an errored rip's disc means it cannot be retried
+// (RetryBlocked) without reinserting it.
 func (d *daemon) ripDisc(ctx context.Context, device string, mounted disc.MountedDisc, retry *retryOf) (ripID string) {
 	ripCtx, cancel := context.WithCancelCause(ctx)
 	d.setActive(&activeRip{cancel: cancel})
