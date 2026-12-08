@@ -54,7 +54,8 @@ subtitle:
 disc:
   device: /dev/sr0                 # optical drive device
   poll_interval: 5                 # seconds between disc presence checks
-  eject_on_complete: true
+  eject_on_complete: true          # eject once a rip finishes: complete,
+                                   # error, or canceled (not on shutdown)
   read_offsets:                    # per-drive sample read offset for CD rips,
     /dev/sr0: 6                    # keyed by device path (required for CD;
                                     # see "CD Drive Read Offset" below)

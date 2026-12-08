@@ -22,7 +22,7 @@ import (
 // ripBluRay drives docs/ARCHITECTURE.md's Blu-ray flow end to end: read
 // BDMV metadata, rank TMDB candidates, read and classify titles, wait for (or
 // auto-apply) confirmation, rip, analyze/OCR/mux subtitles on the main feature, notify
-// Radarr, eject.
+// Radarr. ripDisc ejects the disc once it returns.
 //
 // A retry (#91) reuses the errored rip's ID and identification, so the new
 // manifest replaces the errored one at its path and a confirmed
@@ -339,7 +339,6 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 
 	d.notifyRadarr(ctx, path)
 	d.finish(path)
-	d.ejectIfConfigured(ctx, device)
 	return
 }
 
@@ -467,7 +466,7 @@ func (d *daemon) finish(manifestPath string) {
 
 // ripCD drives docs/ARCHITECTURE.md's CD flow: read the disc ID and rank
 // MusicBrainz candidates, wait for confirmation, rip with AccurateRip
-// verification, eject. CDs have no subtitle or *arr steps.
+// verification; ripDisc ejects it once it returns. CDs have no subtitle or *arr steps.
 //
 // A retry (#91) reuses the errored rip's manifest as ripBluRay's does, and
 // returns the ID the same way.
@@ -624,7 +623,6 @@ func (d *daemon) ripCD(ctx context.Context, device string, retry *retryOf) (id s
 	}
 
 	d.finish(path)
-	d.ejectIfConfigured(ctx, device)
 	return
 }
 

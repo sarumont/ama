@@ -445,6 +445,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 		// cancelAsRipEnds cancels via cancelActive as a successful
 		// makemkvcon mkv returns, before the pipeline closes the window.
 		cancelAsRipEnds bool
+		// shutdownWhilePending cancels the daemon's context, as shutdown
+		// does, once the pipeline asks for confirmation.
+		shutdownWhilePending bool
 		// retry runs the pipeline as a retry (#91) of an errored Iron Man 3
 		// rip the user confirmed; retryOtherDisc gives that rip a different
 		// disc label than the disc in the drive.
@@ -620,6 +623,16 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantTMDB:           true,
 		},
 		{
+			// #113: shutdown leaves the rip unfinished, so the disc stays in.
+			name:                 "shutdown while pending",
+			fixture:              "standard",
+			discTitle:            "Iron Man 3",
+			shutdownWhilePending: true,
+			wantStatus:           manifest.StatusPendingConfirmation,
+			wantStages:           []string{"makemkvcon info:identifying"},
+			wantTMDB:             true,
+		},
+		{
 			// A cancel accepted as makemkvcon finished still discards the
 			// rip: nothing reaches the library.
 			name:            "canceled as rip ends",
@@ -770,7 +783,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			cfg := config.Default()
 			cfg.Output.Movies, cfg.Output.Temp = movies, temp
 			cfg.TMDB.AutoConfirmThreshold = tt.threshold
-			cfg.Disc.EjectOnComplete = false
+			cfg.Disc.EjectOnComplete = true
 			cfg.Radarr = config.Arr{Enabled: true, URL: radarrSrv.URL, APIKey: "key", QualityProfileID: 1}
 
 			log := newTestLogger()
@@ -817,6 +830,8 @@ func TestRipBluRayPipeline(t *testing.T) {
 					return tt.freeBytes, nil
 				},
 			}
+			var ejects atomic.Int32
+			d.eject = func(context.Context) error { ejects.Add(1); return nil }
 			var drive fakeDrive
 			if tt.removeWhilePending {
 				drive.set(disc.StatusDiscOK)
@@ -876,10 +891,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 
 			mounted := disc.MountedDisc{Kind: disc.KindBluRay, Root: writeBDMV(t, tt.discTitle)}
-			// As handleDisc does, so cancelActive can reach the rip.
-			ripCtx, cancelRip := context.WithCancelCause(ctx)
-			defer cancelRip(nil)
-			d.setActive(&activeRip{cancel: cancelRip})
+			// The daemon's context; cancelling it is a shutdown.
+			daemonCtx, shutdown := context.WithCancel(ctx)
+			defer shutdown()
 			cancelByUser := func() {
 				m, _ := findManifest(t, movies)
 				if d.cancelActive("some-other-rip") {
@@ -896,7 +910,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			var gotID string
 			go func() {
 				defer close(done)
-				gotID = d.ripBluRay(ripCtx, testDevice, mounted, retry)
+				gotID = d.ripDisc(daemonCtx, testDevice, mounted, retry)
 			}()
 			// Registered after the TempDirs, so it runs before their removal:
 			// a test that fails early still stops the pipeline first.
@@ -919,6 +933,10 @@ func TestRipBluRayPipeline(t *testing.T) {
 			if tt.cancelWhilePending {
 				waitForPending(t, ctx, movies)
 				cancelByUser()
+			}
+			if tt.shutdownWhilePending {
+				waitForPending(t, ctx, movies)
+				shutdown()
 			}
 			select {
 			case <-done:
@@ -952,6 +970,15 @@ func TestRipBluRayPipeline(t *testing.T) {
 			if gotID != wantID {
 				t.Errorf("ripBluRay returned id %q, want %q", gotID, wantID)
 			}
+			// #113: every finished rip ejects, errored and canceled ones too;
+			// not one whose disc already left, nor one shutdown interrupted.
+			wantEjects := int32(1)
+			if wantID == "" || tt.shutdownWhilePending {
+				wantEjects = 0
+			}
+			if got := ejects.Load(); got != wantEjects {
+				t.Errorf("ejects = %d, want %d", got, wantEjects)
+			}
 			wantDir := tt.wantDir
 			if wantDir == "" {
 				wantDir = m.ID // never confirmed, so never relocated
@@ -976,7 +1003,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			switch {
 			case tt.confirm != nil, tt.retry:
 				wantConfirmedBy = "user"
-			case tt.removeWhilePending, tt.cancelWhilePending:
+			case tt.removeWhilePending, tt.cancelWhilePending, tt.shutdownWhilePending:
 				wantConfirmedBy = ""
 			case tt.failInfo:
 				wantConfirmedBy = ""
