@@ -68,6 +68,7 @@ func run(args []string, stdout, stderr *os.File) error {
 	if err := d.checkTools(ctx); err != nil {
 		return fmt.Errorf("startup checks: %w", err)
 	}
+	d.removeOrphanedStaging()
 
 	return d.run(ctx)
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sarumont/ama/config"
 	"github.com/sarumont/ama/internal/bluray"
 	"github.com/sarumont/ama/internal/cd"
 	"github.com/sarumont/ama/internal/identify"
@@ -144,6 +145,50 @@ func TestMoveFile(t *testing.T) {
 			t.Error("moveFile with a missing source: want an error, got nil")
 		}
 	})
+}
+
+func TestRemoveOrphanedStaging(t *testing.T) {
+	temp := t.TempDir()
+	orphan := filepath.Join(temp, manifest.New(manifest.DiscTypeBluRay, "/dev/sr0").ID)
+	if err := os.MkdirAll(orphan, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphan, "title_t00.mkv"), []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Not staging dirs: subtitle scratch files and anything else sharing output.temp.
+	keep := []string{
+		filepath.Join(temp, "other"),
+		filepath.Join(temp, "0123abcd-0000-4000-8000-000000000000.bak"),
+		filepath.Join(temp, "0123abcd-0000-4000-8000-000000000001.srt"),
+	}
+	for _, p := range keep[:2] {
+		if err := os.Mkdir(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(keep[2], nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Default()
+	cfg.Output.Temp = temp
+	d := &daemon{cfg: cfg, log: newTestLogger()}
+	d.removeOrphanedStaging()
+
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Errorf("orphaned staging dir still exists: %v", err)
+	}
+	for _, p := range keep {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s removed: %v", p, err)
+		}
+	}
+
+	// A missing output.temp (created on first rip) must not panic; there
+	// is nothing to assert beyond returning.
+	cfg.Output.Temp = filepath.Join(temp, "absent")
+	d.removeOrphanedStaging()
 }
 
 func TestFindRelease(t *testing.T) {

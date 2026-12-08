@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/sarumont/ama/internal/bluray"
@@ -183,8 +185,8 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 
 	stagingDir := filepath.Join(d.cfg.Output.Temp, m.ID)
 	if retry != nil {
-		// A failed attempt leaves its partial titles in staging (#95);
-		// they must not count against this one.
+		// A failed attempt removes its staging (#95), but if that removal
+		// failed, its partial titles must not count against this one.
 		_ = os.RemoveAll(stagingDir)
 	}
 	// Checked after confirmation, which can wait a long time, so the
@@ -207,12 +209,15 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		d.log.Error("setting status to ripping", "path", path, "err", err)
 	}
 
+	// Removed however the rip ends (#95): a successful rip has moved its
+	// titles out by then, and a failed or canceled one's are of no use.
+	defer func() {
+		if err := os.RemoveAll(stagingDir); err != nil {
+			d.log.Warn("removing staging dir", "path", stagingDir, "err", err)
+		}
+	}()
 	rippedTracks, err := d.bluray.Rip(ctx, source, stagingDir)
 	canceled := d.closeCancelWindow(ctx)
-	if canceled {
-		// Even a cancel that landed as makemkvcon finished discards the titles.
-		_ = os.RemoveAll(stagingDir)
-	}
 	if err != nil {
 		recordError(path, d.log, "ripping", err)
 		return
@@ -220,7 +225,6 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	if canceled {
 		return // markIfCanceled records it
 	}
-	defer func() { _ = os.RemoveAll(stagingDir) }()
 
 	dir := manifest.Dir(root, m)
 	base := filepath.Base(dir)
@@ -666,6 +670,35 @@ func removePartialCD(manifestPath string) error {
 		}
 	}
 	return nil
+}
+
+// stagingDirName matches a Blu-ray staging dir's name: the rip's manifest ID.
+var stagingDirName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// removeOrphanedStaging deletes Blu-ray staging dirs left in output.temp by a
+// daemon that died mid-rip (#95). It runs before the pipeline starts, so no
+// rip owns any of them, assuming one daemon per output.temp. Only
+// manifest-ID-named dirs are touched: output.temp also holds the subtitle
+// converter's scratch files, and may be a shared dir such as /tmp.
+func (d *daemon) removeOrphanedStaging() {
+	entries, err := os.ReadDir(d.cfg.Output.Temp)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			d.log.Warn("listing output.temp for orphaned staging dirs", "path", d.cfg.Output.Temp, "err", err)
+		}
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !stagingDirName.MatchString(e.Name()) {
+			continue
+		}
+		p := filepath.Join(d.cfg.Output.Temp, e.Name())
+		if err := os.RemoveAll(p); err != nil {
+			d.log.Warn("removing orphaned staging dir", "path", p, "err", err)
+			continue
+		}
+		d.log.Info("removed orphaned staging dir", "path", p)
+	}
 }
 
 // tmdbRuntimes looks up each candidate's runtime, keyed by TMDB id. Runtime
