@@ -363,6 +363,7 @@ func (d *daemon) handleDisc(ctx context.Context, device string, retry *retryOf) 
 		d.log.Error("examining disc", "device", device, "err", err)
 		return
 	}
+	mounted.Release = sync.OnceValue(mounted.Release) // ripDisc releases it early
 	defer func() {
 		if rerr := mounted.Release(); rerr != nil {
 			d.log.Warn("releasing disc mount", "device", device, "err", rerr)
@@ -394,7 +395,8 @@ func (d *daemon) handleDisc(ctx context.Context, device string, retry *retryOf) 
 // disc in the drive is not the retried rip's, or no manifest could be
 // written — or when ctx was cancelled by shutdown, which leaves the rip
 // unfinished. Ejecting an errored rip's disc means it cannot be retried
-// (RetryBlocked) without reinserting it.
+// (RetryBlocked) without reinserting it. mounted.Release must be safe to call
+// again, as handleDisc makes it.
 func (d *daemon) ripDisc(ctx context.Context, device string, mounted disc.MountedDisc, retry *retryOf) (ripID string) {
 	ripCtx, cancel := context.WithCancelCause(ctx)
 	d.setActive(&activeRip{cancel: cancel})
@@ -406,6 +408,10 @@ func (d *daemon) ripDisc(ctx context.Context, device string, mounted disc.Mounte
 	d.setActive(nil)
 	cancel(nil)
 	if ripID != "" && ctx.Err() == nil {
+		// The drive refuses to eject (EBUSY) while the disc is mounted.
+		if err := mounted.Release(); err != nil {
+			d.log.Warn("releasing disc mount", "device", device, "err", err)
+		}
 		d.ejectIfConfigured(ctx, device)
 	}
 	return ripID

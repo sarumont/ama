@@ -831,7 +831,14 @@ func TestRipBluRayPipeline(t *testing.T) {
 				},
 			}
 			var ejects atomic.Int32
-			d.eject = func(context.Context) error { ejects.Add(1); return nil }
+			var released atomic.Bool
+			d.eject = func(context.Context) error {
+				if !released.Load() {
+					t.Error("ejected while the disc was still mounted")
+				}
+				ejects.Add(1)
+				return nil
+			}
 			var drive fakeDrive
 			if tt.removeWhilePending {
 				drive.set(disc.StatusDiscOK)
@@ -890,7 +897,14 @@ func TestRipBluRayPipeline(t *testing.T) {
 				}
 			}
 
-			mounted := disc.MountedDisc{Kind: disc.KindBluRay, Root: writeBDMV(t, tt.discTitle)}
+			mounted := disc.MountedDisc{
+				Kind: disc.KindBluRay,
+				Root: writeBDMV(t, tt.discTitle),
+				Release: func() error {
+					released.Store(true)
+					return nil
+				},
+			}
 			// The daemon's context; cancelling it is a shutdown.
 			daemonCtx, shutdown := context.WithCancel(ctx)
 			defer shutdown()
@@ -968,7 +982,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 				t.Errorf("manifest id = %q, want the retried rip's %q", m.ID, retry.m.ID)
 			}
 			if gotID != wantID {
-				t.Errorf("ripBluRay returned id %q, want %q", gotID, wantID)
+				t.Errorf("ripDisc returned id %q, want %q", gotID, wantID)
 			}
 			// #113: every finished rip ejects, errored and canceled ones too;
 			// not one whose disc already left, nor one shutdown interrupted.
