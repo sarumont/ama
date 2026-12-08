@@ -121,10 +121,11 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	classifications := bluray.Classify(allTracks, d.cfg.MakeMKV.MinTrackDuration)
 	classByIndex := make(map[int]bluray.Classification, len(classifications))
 	var featureSeconds int
+	var featureBytes int64
 	for _, c := range classifications {
 		classByIndex[c.Track.Index] = c
 		if c.Role == bluray.RoleFeature {
-			featureSeconds = c.Track.DurationSeconds
+			featureSeconds, featureBytes = c.Track.DurationSeconds, c.Track.SizeBytes
 		}
 	}
 
@@ -177,6 +178,12 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	path, err = relocate(root, m, path)
 	if err != nil {
 		recordError(path, d.log, "relocating manifest after confirmation", err)
+		return
+	}
+
+	// Checked after confirmation, which can wait a long time, so the
+	// numbers are current when the rip starts.
+	if !d.checkFreeSpace(path, blurayNeeds(allTracks, d.cfg.MakeMKV.MinTrackDuration, featureBytes, d.cfg.Output.Temp, root)...) {
 		return
 	}
 
@@ -548,6 +555,11 @@ func (d *daemon) ripCD(ctx context.Context, device string, retry *retryOf) (id s
 		recordError(path, d.log, "starting rip", fmt.Errorf(
 			"no MusicBrainz release matches mb_release_id %q; manual (unmatched) CD identification cannot be ripped",
 			m.Identification.MBReleaseID))
+		return
+	}
+
+	// whipper writes straight into the library.
+	if !d.checkFreeSpace(path, spaceNeed{root, cdSpaceBytes}) {
 		return
 	}
 

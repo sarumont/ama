@@ -87,6 +87,10 @@ ama/
    → user selects or searches manually
    → confirmed TMDB ID written to manifest
 6. bluray/makemkv.go: rip all titles above minimum duration
+   → first, free space is checked on output.temp and output.movies
+     (those titles' sizes from title info, plus the feature's again for
+     *.processed.mkv, plus 1 GB headroom); too little stops before ripping
+     with an error
    → a title whose duration no longer matches the title info (disc
      swapped after insertion) stops the rip with an error
 7. track classification from step 4 applied:
@@ -117,6 +121,8 @@ ama/
    otherwise web/confirm.html: present MB candidates
    → user confirms album/artist/year
 5. cd/whipper.go: rip with AccurateRip verification
+   → first, output.music must have 1 GB free, or the rip stops with an
+     error
    → FLAC output per track
    → embedded MusicBrainz metadata
 6. manifest/writer.go: write manifest

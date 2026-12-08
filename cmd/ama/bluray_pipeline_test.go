@@ -450,6 +450,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 		// disc label than the disc in the drive.
 		retry          bool
 		retryOtherDisc bool
+		// freeBytes is the fake free space on output.temp and the library,
+		// one filesystem; 0 means plenty.
+		freeBytes uint64
 
 		wantStatus    manifest.Status
 		wantStages    []string
@@ -727,6 +730,20 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantProcessed: true,
 		},
 		{
+			// #114: titles 0 and 1 (27.96 + 0.89 GB), a processed copy of
+			// the feature and 1 GB headroom need ~57.8 GB; nothing is ripped.
+			name:       "not enough free space",
+			fixture:    "standard",
+			discTitle:  "Iron Man 3",
+			threshold:  &autoConfirm,
+			freeBytes:  50_000_000_000,
+			wantStatus: manifest.StatusError,
+			wantStages: []string{"makemkvcon info:identifying"},
+			wantErrors: []string{"checking free space: need ~57.8 GB on "},
+			wantDir:    ironMan3Dir,
+			wantTMDB:   true,
+		},
+		{
 			name:           "retry with a different disc in the drive",
 			fixture:        "empty",
 			discTitle:      "Iron Man 3",
@@ -793,6 +810,12 @@ func TestRipBluRayPipeline(t *testing.T) {
 				},
 				subtitleMuxer: &subtitle.Muxer{Runner: tools, Log: log},
 				radarr:        radarr.NewRadarr(cfg.Radarr, radarrSrv.Client()),
+				statFS: func(string) (fsSpace, error) {
+					if tt.freeBytes == 0 {
+						return fsSpace{Free: 1 << 50}, nil
+					}
+					return fsSpace{Free: tt.freeBytes}, nil
+				},
 			}
 			var drive fakeDrive
 			if tt.removeWhilePending {
