@@ -49,6 +49,9 @@ type daemon struct {
 	log *slog.Logger
 	// ripLog tees log into the active rip's log file; see startRipLog.
 	ripLog *ripLog
+	// replay is an event waitForConfirmation consumed but left for
+	// runPipeline to handle. Pipeline goroutine only.
+	replay *disc.Event
 	// disc is held while handleDisc processes a disc and is shared with the
 	// web server, which TryLocks it for the whole of a rip deletion: a
 	// manifest can read status error while its pipeline is still writing
@@ -284,6 +287,12 @@ func (d *daemon) run(ctx context.Context) error {
 func (d *daemon) runPipeline(ctx context.Context) {
 	events := d.detector.Events()
 	for {
+		// An insertion waitForConfirmation consumed and left for us.
+		if ev := d.replay; ev != nil && ctx.Err() == nil {
+			d.replay = nil
+			d.handleEvent(ctx, *ev)
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -478,11 +487,22 @@ func (d *daemon) ejectIfConfigured(ctx context.Context, device string) {
 // nothing but the manifest file on disk (see internal/web/handlers.go's own
 // doc comment) — so polling the file it already reads and writes is the
 // simplest thing that is actually correct.
+//
+// It also consumes the detector's events, which runPipeline cannot read
+// while handleDisc blocks here: a DiscRemoved returns errDiscRemoved, so a
+// disc pulled while pending frees the pipeline instead of wedging it until
+// a restart. A DiscInserted (the detector can lose a disc without
+// reporting its removal) returns errDiscLost and is left in d.replay for
+// runPipeline. Drive errors and stalls are only logged, as runPipeline would.
 func (d *daemon) waitForConfirmation(ctx context.Context, path string) (*manifest.Manifest, error) {
 	const pollInterval = 2 * time.Second
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
+	var events <-chan disc.Event
+	if d.detector != nil {
+		events = d.detector.Events()
+	}
 	for {
 		m, err := manifest.Read(path)
 		if err != nil {
@@ -495,7 +515,43 @@ func (d *daemon) waitForConfirmation(ctx context.Context, path string) (*manifes
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-ticker.C:
+		case ev, ok := <-events:
+			if !ok {
+				events = nil // detector stopped; ctx is done or about to be
+				continue
+			}
+			switch ev.Type {
+			case disc.DiscRemoved:
+				d.log.Info("disc removed", "device", ev.Device)
+				return nil, errDiscRemoved
+			case disc.DiscInserted:
+				// The detector lost the drive (stale polls) without
+				// reporting a removal, so this may be a different disc.
+				// Cancel this rip and leave the insertion for runPipeline;
+				// never re-enter handleDisc from here.
+				d.replay = &ev
+				return nil, errDiscLost
+			default:
+				d.handleEvent(ctx, ev)
+			}
 		}
+	}
+}
+
+// errDiscRemoved is waitForConfirmation's error for a disc removed while it
+// waited.
+var errDiscRemoved = errors.New("disc removed before confirmation")
+
+// errDiscLost is waitForConfirmation's error for a DiscInserted with no
+// removal before it: the drive lost track of the disc, which may or may not
+// be the same one now.
+var errDiscLost = errors.New("drive lost track of the disc before confirmation")
+
+// markCanceled marks the manifest at path canceled with reason.
+func (d *daemon) markCanceled(path, reason string) {
+	d.log.Warn("rip canceled", "reason", reason, "path", path)
+	if err := manifest.Cancel(path, reason); err != nil {
+		d.log.Error("marking manifest canceled", "path", path, "err", err)
 	}
 }
 
@@ -514,7 +570,8 @@ func (d *daemon) waitForConfirmation(ctx context.Context, path string) (*manifes
 // tool — relocate refuses to touch it rather than silently overwriting a
 // prior completed rip's manifest (and, since the caller then proceeds to
 // rip into that same directory, its media files too). The exception is a
-// prior rip whose status is error: that is a failed attempt, not an archive,
+// prior rip whose status is error or canceled: that is a failed or abandoned
+// attempt, not an archive,
 // so a retry replaces its manifest and rips over it. The caller is
 // expected to abort the disc on any error from relocate; on every error
 // path here the returned path is still oldPath's valid, already-written
@@ -529,10 +586,11 @@ func relocate(root string, m *manifest.Manifest, oldPath string) (newPath string
 		if rerr != nil {
 			return oldPath, fmt.Errorf("reading existing manifest at %s: %w", newPath, rerr)
 		}
-		if existing.Status != manifest.StatusError {
+		if existing.Status != manifest.StatusError && existing.Status != manifest.StatusCanceled {
 			return oldPath, fmt.Errorf("manifest already exists at %s (status %s); refusing to overwrite an existing rip", newPath, existing.Status)
 		}
-		// A failed rip is not worth preserving; let the retry replace it.
+		// A failed or canceled rip is not worth preserving; let the retry
+		// replace it.
 	} else if !os.IsNotExist(statErr) {
 		return oldPath, fmt.Errorf("checking for an existing manifest at %s: %w", newPath, statErr)
 	}

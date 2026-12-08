@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -101,6 +102,7 @@ func TestRelocateExistingByStatus(t *testing.T) {
 		wantReplace bool
 	}{
 		{manifest.StatusError, true},
+		{manifest.StatusCanceled, true},
 		{manifest.StatusComplete, false},
 		{manifest.StatusRipping, false},
 	}
@@ -303,6 +305,51 @@ func TestFinishMarksComplete(t *testing.T) {
 	}
 }
 
+// The detector can lose a disc (stale polls) and announce the next one with
+// no removal in between. waitForConfirmation must give up on the pending
+// disc and leave that insertion for runPipeline rather than drop it.
+func TestWaitForConfirmationReinsertedWithoutRemoval(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	m := manifest.New(manifest.DiscTypeBluRay, "/dev/sr0")
+	path := manifest.Path(root, m)
+	if err := manifest.Write(path, m); err != nil {
+		t.Fatalf("writing manifest: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var drive fakeDrive
+	drive.set(disc.StatusDiscOK)
+	d := &daemon{log: newTestLogger(), detector: disc.New("/dev/sr0", time.Second, &drive, 0)}
+	detectorDone := make(chan struct{})
+	go func() { defer close(detectorDone); d.detector.Run(ctx) }()
+	defer func() { cancel(); <-detectorDone }()
+	<-d.detector.Events() // the insertion runPipeline handled
+
+	errc := make(chan error, 1)
+	go func() { _, err := d.waitForConfirmation(ctx, path); errc <- err }()
+
+	// Three no-info polls drop the disc without a DiscRemoved.
+	drive.set(disc.StatusNoInfo)
+	for start := drive.polls.Load(); drive.polls.Load() < start+4; {
+		time.Sleep(50 * time.Millisecond)
+	}
+	drive.set(disc.StatusDiscOK)
+
+	select {
+	case err := <-errc:
+		if !errors.Is(err, errDiscLost) {
+			t.Fatalf("waitForConfirmation = %v, want errDiscLost", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("waitForConfirmation did not return")
+	}
+	if d.replay == nil || d.replay.Type != disc.DiscInserted {
+		t.Errorf("replay = %+v, want the DiscInserted left for runPipeline", d.replay)
+	}
+}
+
 // TestRetryGate covers which errored rips can be retried (#91) and that
 // handleRetry drops a retry whose manifest changed after it was queued.
 func TestRetryGate(t *testing.T) {
@@ -320,6 +367,11 @@ func TestRetryGate(t *testing.T) {
 
 	if got := d.RetryBlocked(&complete); !strings.Contains(got, "Only a failed rip") {
 		t.Errorf("complete rip: RetryBlocked = %q", got)
+	}
+	canceled := *errored
+	canceled.Status = manifest.StatusCanceled
+	if got := d.RetryBlocked(&canceled); !strings.Contains(got, "Only a failed rip") {
+		t.Errorf("canceled rip: RetryBlocked = %q", got)
 	}
 	if got := d.RetryBlocked(errored); !strings.Contains(got, "no longer in the drive") {
 		t.Errorf("disc not in drive: RetryBlocked = %q", got)

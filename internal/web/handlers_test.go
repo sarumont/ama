@@ -1233,6 +1233,37 @@ func TestHandleDeleteRipRejectsCrossOrigin(t *testing.T) {
 	}
 }
 
+// A canceled rip is finished: off the queue, listed in history, deletable.
+func TestCanceledRipIsFinished(t *testing.T) {
+	movies := t.TempDir()
+	m := manifest.New(manifest.DiscTypeBluRay, "/dev/sr0")
+	label := "Pulled Disc"
+	m.Disc.Label = &label
+	path := manifest.Path(movies, m)
+	if err := manifest.Write(path, m); err != nil {
+		t.Fatalf("writing manifest: %v", err)
+	}
+	if err := manifest.Cancel(path, "disc removed before confirmation"); err != nil {
+		t.Fatalf("canceling: %v", err)
+	}
+	srv := newHandlerTestServer(t, movies, t.TempDir())
+
+	mustContain(t, get(t, srv, "/api/queue").Body.String(), "No disc in the drive")
+	history := get(t, srv, "/history").Body.String()
+	mustContain(t, history, "badge-canceled")
+	mustContain(t, history, "disc removed before confirmation")
+	mustContain(t, get(t, srv, "/history/"+m.ID).Body.String(), "delete_confirmation")
+
+	// Never confirmed, and nothing will rip it: confirming is refused.
+	mustNotContain(t, get(t, srv, "/confirm/"+m.ID).Body.String(), `hx-post="/confirm/`)
+	if rec := post(t, srv, "/confirm/"+m.ID, url.Values{"query": {"Iron Man 3"}}); rec.Code != http.StatusConflict {
+		t.Errorf("confirm status = %d, want 409", rec.Code)
+	}
+	if got, err := manifest.Read(path); err != nil || got.Identification.Confirmed {
+		t.Errorf("canceled manifest confirmed (err %v)", err)
+	}
+}
+
 // --- POST /history/:id/retry (#91) ------------------------------------------
 
 // fakeRetrier blocks every rip with blocked (or none, if ""), and records

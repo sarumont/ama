@@ -113,9 +113,9 @@ Always write atomically (write to temp file, rename).
 - **Manifest is append-only** — update fields, never delete them
 - **Web UI is read-mostly** — the only user actions are: confirm disc ID,
   override title classification, manually set forced subtitle track,
-  delete a finished (complete/error) rip's directory after an explicit
-  confirmation (unblocks re-ripping that disc, #77), and retry an errored rip
-  whose disc is still in the drive, reusing its identification (#91)
+  delete a finished (complete/error/canceled) rip's directory after an
+  explicit confirmation (unblocks re-ripping that disc, #77), and retry an
+  errored rip whose disc is still in the drive, reusing its identification (#91)
 - **No background queue** — one disc at a time; the drive is the queue
 
 ## Testing

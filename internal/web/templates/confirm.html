@@ -23,7 +23,7 @@
   and "subtitle-row" named templates below, which the handlers also render
   standalone for that swap.
 
-  Once a manifest's status is complete or error, #23 locks role-override
+  Once a manifest's status is complete, error or canceled, #23 locks role-override
   and forced-subtitle edits (rejected 409 server-side — no precedent in
   this codebase for safely re-running the downstream remux/Radarr-scan
   steps an edit after handoff would imply) and these controls render as
@@ -65,6 +65,7 @@
         <strong>{{$c.Candidate.Artist}} — {{$c.Candidate.Album}}</strong>{{if $c.Candidate.Year}} ({{$c.Candidate.Year}}){{end}} — release {{$c.Candidate.MBReleaseID}}
         {{if $c.Details}}<br><small>{{$c.Details}}</small>{{end}}
       {{end}}
+      {{if ne $.Manifest.Status "canceled"}}
       <form hx-post="/confirm/{{$.Manifest.ID}}" hx-target="body">
         {{if eq $.Manifest.Disc.Type "bluray"}}
           <input type="hidden" name="tmdb_id" value="{{$c.Candidate.TMDBID}}">
@@ -73,6 +74,7 @@
         {{end}}
         <button type="submit">Select</button>
       </form>
+      {{end}}
     </li>
     {{end}}
   </ol>
@@ -80,11 +82,13 @@
   <p class="pending">No candidates yet.</p>
   {{end}}
 
+  {{if ne .Manifest.Status "canceled"}}
   <form class="manual-search" hx-post="/confirm/{{.Manifest.ID}}" hx-target="body">
     <label for="query">Not right? Search manually:</label>
     <input type="text" id="query" name="query" placeholder="Title, or artist / album">
     <button type="submit">Search</button>
   </form>
+  {{end}}
 </section>
 
 <section class="manifest-preview">

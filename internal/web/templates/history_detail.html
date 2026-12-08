@@ -39,7 +39,7 @@
   {{end}}
 {{end}}
 
-{{if or (eq .Status "complete") (eq .Status "error")}}
+{{if or (eq .Status "complete") (eq .Status "error") (eq .Status "canceled")}}
 <p><a class="button danger" href="/history/{{.ID}}/delete_confirmation">Delete rip&hellip;</a></p>
 {{end}}
 

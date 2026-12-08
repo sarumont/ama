@@ -317,7 +317,8 @@ func TestUpdateStatusSequence(t *testing.T) {
 }
 
 // TestSetStatusAndAppendHelpers covers the convenience wrappers, including
-// AddError's documented side effect of moving the manifest to StatusError.
+// AddError's documented side effect of moving the manifest to StatusError,
+// and Cancel's of moving it to StatusCanceled.
 func TestSetStatusAndAppendHelpers(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rip.manifest.json")
 	if err := Write(path, New(DiscTypeBluRay, "/dev/sr0")); err != nil {
@@ -357,6 +358,20 @@ func TestSetStatusAndAppendHelpers(t *testing.T) {
 	}
 	if len(m.Warnings) != 1 {
 		t.Errorf("Warnings = %v, want the earlier warning to survive", m.Warnings)
+	}
+
+	if err := Cancel(path, "disc removed before confirmation"); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	m, err = Read(path)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if m.Status != StatusCanceled {
+		t.Errorf("Status = %q, want %q", m.Status, StatusCanceled)
+	}
+	if len(m.Warnings) != 2 || m.Warnings[1] != "disc removed before confirmation" {
+		t.Errorf("Warnings = %v, want the cancel reason appended", m.Warnings)
 	}
 }
 

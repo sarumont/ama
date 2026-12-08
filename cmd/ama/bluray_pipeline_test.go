@@ -311,14 +311,20 @@ type confirmation struct {
 // applies c the way web's confirm handler does: by writing the manifest.
 func confirmViaManifest(t *testing.T, ctx context.Context, root string, c confirmation) {
 	t.Helper()
+	if err := applyConfirmation(waitForPending(t, ctx, root), c); err != nil {
+		t.Fatalf("confirming: %v", err)
+	}
+}
+
+// waitForPending waits for the single manifest under root to reach
+// pending_confirmation and returns its path.
+func waitForPending(t *testing.T, ctx context.Context, root string) string {
+	t.Helper()
 	for {
 		paths, _ := filepath.Glob(filepath.Join(root, "*", "*.manifest.json"))
 		if len(paths) == 1 {
 			if m, err := manifest.Read(paths[0]); err == nil && m.Status == manifest.StatusPendingConfirmation {
-				if err := applyConfirmation(paths[0], c); err != nil {
-					t.Fatalf("confirming: %v", err)
-				}
-				return
+				return paths[0]
 			}
 		}
 		select {
@@ -328,6 +334,17 @@ func confirmViaManifest(t *testing.T, ctx context.Context, root string, c confir
 		}
 	}
 }
+
+// fakeDrive is a disc.StatusChecker whose status the test sets; polls counts
+// the detector's checks.
+type fakeDrive struct{ status, polls atomic.Int32 }
+
+func (f *fakeDrive) Status(string) (disc.DriveStatus, error) {
+	f.polls.Add(1)
+	return disc.DriveStatus(f.status.Load()), nil
+}
+
+func (f *fakeDrive) set(s disc.DriveStatus) { f.status.Store(int32(s)) }
 
 // applyConfirmation writes c to the manifest at path as a user confirmation.
 func applyConfirmation(path string, c confirmation) error {
@@ -396,6 +413,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 		confirmDuringInfo bool
 		failInfo          bool
 		failAdd           bool
+		// removeWhilePending pulls the disc (via a fake detector) once the
+		// pipeline asks for confirmation.
+		removeWhilePending bool
 		// retry runs the pipeline as a retry (#91) of an errored Iron Man 3
 		// rip the user confirmed; retryOtherDisc gives that rip a different
 		// disc label than the disc in the drive.
@@ -530,6 +550,17 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantErrors: []string{"matching ripped titles to title info: title 0 runs 7121s, title info said 7807s"},
 			wantDir:    ironMan3Dir,
 			wantTMDB:   true,
+		},
+		{
+			// #94: pulling the disc while pending frees the pipeline.
+			name:               "disc removed while pending",
+			fixture:            "standard",
+			discTitle:          "Iron Man 3",
+			removeWhilePending: true,
+			wantStatus:         manifest.StatusCanceled,
+			wantStages:         []string{"makemkvcon info:identifying"},
+			wantWarnings:       []string{"disc removed before confirmation"},
+			wantTMDB:           true,
 		},
 		{
 			// The first failed runtime lookup stops the rest; the rip goes on.
@@ -692,6 +723,19 @@ func TestRipBluRayPipeline(t *testing.T) {
 				subtitleMuxer: &subtitle.Muxer{Runner: tools, Log: log},
 				radarr:        radarr.NewRadarr(cfg.Radarr, radarrSrv.Client()),
 			}
+			var drive fakeDrive
+			if tt.removeWhilePending {
+				drive.set(disc.StatusDiscOK)
+				d.detector = disc.New(testDevice, time.Millisecond, &drive, 0)
+				detectorCtx, stopDetector := context.WithCancel(ctx)
+				detectorDone := make(chan struct{})
+				go func() { defer close(detectorDone); d.detector.Run(detectorCtx) }()
+				t.Cleanup(func() { stopDetector(); <-detectorDone })
+				// runPipeline consumes the insertion before handleDisc runs.
+				if ev := <-d.detector.Events(); ev.Type != disc.DiscInserted {
+					t.Fatalf("first event = %v, want %v", ev.Type, disc.DiscInserted)
+				}
+			}
 
 			var retry *retryOf
 			if tt.retry {
@@ -732,17 +776,33 @@ func TestRipBluRayPipeline(t *testing.T) {
 			if tt.confirm != nil && !tt.confirmDuringInfo {
 				confirmViaManifest(t, ctx, movies, *tt.confirm)
 			}
+			if tt.removeWhilePending {
+				waitForPending(t, ctx, movies)
+				drive.set(disc.StatusNoDisc)
+			}
 			select {
 			case <-done:
 			case <-ctx.Done():
 				t.Fatal("ripBluRay did not return")
 			}
+			if tt.removeWhilePending {
+				// The next insertion is left for runPipeline, not swallowed.
+				drive.set(disc.StatusDiscOK)
+				select {
+				case ev := <-d.detector.Events():
+					if ev.Type != disc.DiscInserted {
+						t.Errorf("next event = %v, want %v", ev.Type, disc.DiscInserted)
+					}
+				case <-ctx.Done():
+					t.Fatal("no insertion event after the disc was re-inserted")
+				}
+			}
 
 			m, path := findManifest(t, movies)
 			wantID := m.ID
 			switch {
-			case tt.retryOtherDisc:
-				wantID = ""
+			case tt.retryOtherDisc, tt.removeWhilePending:
+				wantID = "" // no rip of the disc now in the drive
 			case tt.retry && m.ID != retry.m.ID:
 				t.Errorf("manifest id = %q, want the retried rip's %q", m.ID, retry.m.ID)
 			}
@@ -773,6 +833,8 @@ func TestRipBluRayPipeline(t *testing.T) {
 			switch {
 			case tt.confirm != nil, tt.retry:
 				wantConfirmedBy = "user"
+			case tt.removeWhilePending:
+				wantConfirmedBy = ""
 			case tt.failInfo:
 				wantConfirmedBy = ""
 				if len(m.Identification.Candidates) == 0 {
