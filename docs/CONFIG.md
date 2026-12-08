@@ -117,9 +117,14 @@ equivalent.
 ## Docker Compose Example
 
 CI publishes the image — the `ama` binary plus MakeMKV, whipper, ffmpeg,
-mkvtoolnix, tesseract and pgsrip — as **`ghcr.io/sarumont/ama`** (tagged
-`latest` and the commit SHA) on every merge to `main`; see `Dockerfile` and
-`.github/workflows/docker.yml`.
+mkvtoolnix, tesseract and pgsrip — as **`ghcr.io/sarumont/ama`** on every
+merge to `main`; see `Dockerfile` and `.github/workflows/docker.yml`. Each
+merge is also a release: the version is computed from the Conventional
+Commits since the last tag (`feat` → minor, anything else → patch, breaking →
+major, or minor while 0.x), the commit is tagged `vX.Y.Z` with a GitHub
+release, and the image is tagged `X.Y.Z`, `X.Y`, `latest` and the commit SHA.
+Pin `X.Y.Z` (or `X.Y` for patch updates); `ama --version` reports the same
+`X.Y.Z`.
 
 **MakeMKV EULA.** MakeMKV ships in the image unmodified, together with its
 EULA, as the EULA's redistribution clause permits (see the `Dockerfile`
@@ -172,6 +177,7 @@ Then `docker compose pull && docker compose up -d`.
 
 | Arg | Default | Purpose |
 |---|---|---|
+| `AMA_VERSION` | *(empty)* | Version stamped into `ama --version` and manifests' `ama_version`; CI sets it to the release version. Empty keeps the built-in default |
 | `MAKEMKV_VERSION` | `2.0.0` | MakeMKV beta builds expire ~60 days after release — bump this and rebuild when `makemkvcon` reports an expired version |
 | `TESSERACT_LANGS` | `eng osd fra deu spa ita jpn` | Tesseract language packs bundled into the image |
 | `PGSRIP_VERSION` | `0.1.12` | pgsrip release used for PGS → SRT |

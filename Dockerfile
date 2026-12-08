@@ -67,7 +67,15 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o /out/ama ./cmd/ama
+# Release version for `ama --version` and manifests' ama_version (#73). CI
+# passes the version scripts/next-version.sh computes; left empty, the binary
+# keeps manifest.Version's default.
+ARG AMA_VERSION=
+RUN ldflags='-s -w'; \
+    if [ -n "$AMA_VERSION" ]; then \
+        ldflags="$ldflags -X github.com/sarumont/ama/internal/manifest.Version=$AMA_VERSION"; \
+    fi; \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/ama ./cmd/ama
 
 
 ###############################################################################

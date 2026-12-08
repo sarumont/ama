@@ -3,7 +3,12 @@ name: Docker
 # Builds the ama image (Dockerfile; see its header for the MakeMKV
 # redistribution basis) and smoke-tests it on every PR/push. On push to main
 # the same, already-tested image is pushed to ghcr.io/sarumont/ama, tagged
-# with the commit SHA and `latest`. Uses the ambient GITHUB_TOKEN — no new
+# with the commit SHA, `latest`, X.Y.Z and X.Y, and the `release` job tags the
+# commit vX.Y.Z with a GitHub release (#73). X.Y.Z comes from
+# scripts/next-version.sh (Conventional Commits since the last tag) and is
+# stamped into the binary, so `ama --version` matches the tag. Every push to
+# main cuts a release, docs/ci/chore-only ones included (as a patch), so each
+# published image has a version. Uses the ambient GITHUB_TOKEN — no new
 # secrets required (see `permissions:` below and
 # https://docs.github.com/en/actions/publishing-packages/publishing-docker-images).
 
@@ -30,9 +35,23 @@ jobs:
       packages: write
     env:
       PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # Full history + tags, for scripts/next-version.sh.
+          fetch-depth: 0
+
+      # On PRs this is computed from the synthetic merge commit, so it only
+      # approximates the eventual release (a squash merge bumps by the PR
+      # title); it is stamped either way so the smoke test can check it.
+      - name: Compute version
+        id: version
+        run: |
+          version="$(scripts/next-version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -44,8 +63,17 @@ jobs:
           file: Dockerfile
           push: false
           load: true
+          build-args: AMA_VERSION=${{ steps.version.outputs.version }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           tags: ama:ci
+
+      - name: Check ama --version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -eux
+          got="$(docker run --rm ama:ci ama --version)"
+          test "$got" = "$VERSION"
 
       # Runs through docker-entrypoint.sh, so this exercises the runtime
       # MakeMKV EULA gate (#64): every tool the pipeline shells out to is
@@ -92,9 +120,55 @@ jobs:
         if: env.PUBLISH == 'true'
         env:
           SHA: ${{ github.sha }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -eux
-          for tag in "$SHA" latest; do
+          tags="$SHA"
+          # A re-run of an older main run recomputes an already-released
+          # version; only the SHA tag may move then, never X.Y.Z/X.Y/latest.
+          released="$(git rev-parse -q --verify "refs/tags/v$VERSION^{commit}" || true)"
+          if [ -z "$released" ] || [ "$released" = "$SHA" ]; then
+            tags="$tags latest $VERSION ${VERSION%.*}"
+          else
+            echo "v$VERSION already released from $released; pushing :$SHA only"
+          fi
+          for tag in $tags; do
             docker tag ama:ci "ghcr.io/sarumont/ama:$tag"
             docker push "ghcr.io/sarumont/ama:$tag"
           done
+
+  # Tags the commit vX.Y.Z and publishes a GitHub release listing the commits
+  # since the previous tag. Runs only after the image is pushed, so a release
+  # never points at an image that doesn't exist. Separate job so only it gets
+  # contents: write. Skips if the tag already exists (a re-run).
+  release:
+    name: tag + GitHub release
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.sha }}
+          VERSION: ${{ needs.image.outputs.version }}
+        run: |
+          set -eux
+          tag="v$VERSION"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; nothing to release"
+            exit 0
+          fi
+          if prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null)"; then
+            git log --format='- %s (%h)' "$prev..HEAD" > "$RUNNER_TEMP/notes.md"
+          else
+            echo "Initial tagged release." > "$RUNNER_TEMP/notes.md"
+          fi
+          gh release create "$tag" --target "$SHA" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"
