@@ -183,6 +183,10 @@ type MountedDisc struct {
 	// KindDVD. Empty for KindCD (there is no filesystem to mount) and for a
 	// KindUnknown reached without a successful mount.
 	Root string
+	// VolumeLabel is the disc's UDF volume label (e.g.
+	// MARVELS_IRON_MAN_3_BLU_RAY), read off the device for a mounted disc.
+	// Empty when there is none or it could not be read.
+	VolumeLabel string
 	// Reused is true when Root is a mount this call did not create — something
 	// outside AMA, such as a desktop automounter, already had the device
 	// mounted there. Release is then a no-op: AMA must not unmount a mount it
@@ -278,10 +282,11 @@ func detect(device string, checker ContentChecker, mount mounter) (MountedDisc, 
 	}
 
 	return MountedDisc{
-		Kind:    KindFromMount(root),
-		Root:    root,
-		Reused:  reused,
-		Release: release,
+		Kind:        KindFromMount(root),
+		Root:        root,
+		VolumeLabel: readVolumeLabel(device),
+		Reused:      reused,
+		Release:     release,
 	}, nil
 }
 

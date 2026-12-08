@@ -260,7 +260,8 @@ type Progress struct {
 // Disc describes the physical disc.
 type Disc struct {
 	Type DiscType `json:"type"`
-	// Label is the volume label. CDs have none, so it marshals to null.
+	// Label is a Blu-ray's BDMV title, else its UDF volume label. CDs have
+	// none, so it marshals to null.
 	Label  *string `json:"label"`
 	Device string  `json:"device"`
 	// MBDiscID is a CD's MusicBrainz disc ID (computed from its TOC), set
@@ -278,7 +279,8 @@ type Disc struct {
 // variant, holding TMDB matches for a Blu-ray or MusicBrainz releases for a
 // CD — see Candidate.
 type Identification struct {
-	// Method is the identification path, e.g. "bdmv+tmdb" or "musicbrainz".
+	// Method is the identification path, e.g. "bdmv+tmdb",
+	// "volume_label+tmdb" (no BDMV title) or "musicbrainz".
 	Method string `json:"method"`
 
 	// Blu-ray identification.
