@@ -88,7 +88,7 @@ type daemon struct {
 	radarr *radarr.Radarr
 
 	// statFS reads a path's free space before a rip; nil means statFS.
-	statFS func(path string) (fsSpace, error)
+	statFS func(path string) (free uint64, err error)
 
 	// disabled maps a disc kind whose tooling checkTools found missing to
 	// why; handleDisc rejects such discs instead of ripping them. Written

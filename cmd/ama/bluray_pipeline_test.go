@@ -810,11 +810,11 @@ func TestRipBluRayPipeline(t *testing.T) {
 				},
 				subtitleMuxer: &subtitle.Muxer{Runner: tools, Log: log},
 				radarr:        radarr.NewRadarr(cfg.Radarr, radarrSrv.Client()),
-				statFS: func(string) (fsSpace, error) {
+				statFS: func(string) (uint64, error) {
 					if tt.freeBytes == 0 {
-						return fsSpace{Free: 1 << 50}, nil
+						return 1 << 50, nil
 					}
-					return fsSpace{Free: tt.freeBytes}, nil
+					return tt.freeBytes, nil
 				},
 			}
 			var drive fakeDrive
@@ -855,6 +855,24 @@ func TestRipBluRayPipeline(t *testing.T) {
 					t.Fatalf("writing errored manifest: %v", err)
 				}
 				retry = &retryOf{m: prior, path: priorPath}
+			}
+			if tt.retry && !tt.retryOtherDisc {
+				// The errored attempt's partial titles, left in staging, must
+				// be gone before free space is checked.
+				stale := filepath.Join(temp, retry.m.ID, "partial.mkv")
+				if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(stale, []byte("partial"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				statFS := d.statFS
+				d.statFS = func(p string) (uint64, error) {
+					if _, err := os.Stat(stale); err == nil {
+						t.Error("errored attempt's staging still present at the free-space check")
+					}
+					return statFS(p)
+				}
 			}
 
 			mounted := disc.MountedDisc{Kind: disc.KindBluRay, Root: writeBDMV(t, tt.discTitle)}

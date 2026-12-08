@@ -181,6 +181,12 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		return
 	}
 
+	stagingDir := filepath.Join(d.cfg.Output.Temp, m.ID)
+	if retry != nil {
+		// A failed attempt leaves its partial titles in staging (#95);
+		// they must not count against this one.
+		_ = os.RemoveAll(stagingDir)
+	}
 	// Checked after confirmation, which can wait a long time, so the
 	// numbers are current when the rip starts.
 	if !d.checkFreeSpace(path, blurayNeeds(allTracks, d.cfg.MakeMKV.MinTrackDuration, featureBytes, d.cfg.Output.Temp, root)...) {
@@ -201,7 +207,6 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		d.log.Error("setting status to ripping", "path", path, "err", err)
 	}
 
-	stagingDir := filepath.Join(d.cfg.Output.Temp, m.ID)
 	rippedTracks, err := d.bluray.Rip(ctx, source, stagingDir)
 	canceled := d.closeCancelWindow(ctx)
 	if canceled {

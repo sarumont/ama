@@ -32,42 +32,32 @@ func TestCheckFreeSpace(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		fs        map[string]fsSpace
+		free      map[string]uint64
 		statErr   map[string]error
 		wantOK    bool
 		wantError string
 		wantWarn  string
 	}{
 		{
-			name:   "one filesystem, enough",
-			fs:     map[string]fsSpace{"/temp": {Free: 23 * gb, Dev: 1}, "/movies": {Free: 23 * gb, Dev: 1}},
+			// Exactly enough: 13 GB staged, then those plus the processed
+			// copy in the library, whether or not they share a filesystem.
+			name:   "enough",
+			free:   map[string]uint64{"/temp": 13 * gb, "/movies": 23 * gb},
 			wantOK: true,
 		},
 		{
-			name:      "one filesystem, short",
-			fs:        map[string]fsSpace{"/temp": {Free: 22 * gb, Dev: 1}, "/movies": {Free: 22 * gb, Dev: 1}},
-			wantError: "checking free space: need ~23.0 GB on /temp and /movies, 22.0 GB free",
-		},
-		{
-			name:   "separate filesystems, enough",
-			fs:     map[string]fsSpace{"/temp": {Free: 13 * gb, Dev: 1}, "/movies": {Free: 23 * gb, Dev: 2}},
-			wantOK: true,
-		},
-		{
-			name:      "separate filesystems, temp short",
-			fs:        map[string]fsSpace{"/temp": {Free: 12 * gb, Dev: 1}, "/movies": {Free: 100 * gb, Dev: 2}},
+			name:      "temp short",
+			free:      map[string]uint64{"/temp": 12 * gb, "/movies": 100 * gb},
 			wantError: "checking free space: need ~13.0 GB on /temp, 12.0 GB free",
 		},
 		{
-			// The library receives the staged titles as well as the
-			// processed copy.
-			name:      "separate filesystems, library short",
-			fs:        map[string]fsSpace{"/temp": {Free: 100 * gb, Dev: 1}, "/movies": {Free: 22 * gb, Dev: 2}},
+			name:      "library short",
+			free:      map[string]uint64{"/temp": 100 * gb, "/movies": 22 * gb},
 			wantError: "checking free space: need ~23.0 GB on /movies, 22.0 GB free",
 		},
 		{
 			name:     "unreadable free space does not block the rip",
-			fs:       map[string]fsSpace{"/movies": {Free: 100 * gb, Dev: 2}},
+			free:     map[string]uint64{"/movies": 100 * gb},
 			statErr:  map[string]error{"/temp": errors.New("statfs /temp: permission denied")},
 			wantOK:   true,
 			wantWarn: "checking free space: statfs /temp: permission denied",
@@ -75,7 +65,7 @@ func TestCheckFreeSpace(t *testing.T) {
 		{
 			// The readable path is still checked.
 			name:      "unreadable temp, library short",
-			fs:        map[string]fsSpace{"/movies": {Free: 22 * gb, Dev: 2}},
+			free:      map[string]uint64{"/movies": 22 * gb},
 			statErr:   map[string]error{"/temp": errors.New("statfs /temp: permission denied")},
 			wantError: "checking free space: need ~23.0 GB on /movies, 22.0 GB free",
 			wantWarn:  "checking free space: statfs /temp: permission denied",
@@ -87,8 +77,8 @@ func TestCheckFreeSpace(t *testing.T) {
 			if err := manifest.Write(path, manifest.New(manifest.DiscTypeBluRay, testDevice)); err != nil {
 				t.Fatal(err)
 			}
-			d := &daemon{cfg: config.Default(), log: newTestLogger(), statFS: func(p string) (fsSpace, error) {
-				return tt.fs[p], tt.statErr[p]
+			d := &daemon{cfg: config.Default(), log: newTestLogger(), statFS: func(p string) (uint64, error) {
+				return tt.free[p], tt.statErr[p]
 			}}
 			if got := d.checkFreeSpace(path, needs...); got != tt.wantOK {
 				t.Errorf("checkFreeSpace = %v, want %v", got, tt.wantOK)
@@ -113,17 +103,8 @@ func TestCheckFreeSpace(t *testing.T) {
 // statFS falls back to the nearest existing ancestor: output.temp does not
 // exist before the first rip.
 func TestStatFSMissingDir(t *testing.T) {
-	dir := t.TempDir()
-	want, err := statFS(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := statFS(filepath.Join(dir, "not", "yet"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Dev != want.Dev || got.Free == 0 {
-		t.Errorf("statFS(missing) = %+v, want dev %d and some free space", got, want.Dev)
+	if _, err := statFS(filepath.Join(t.TempDir(), "not", "yet")); err != nil {
+		t.Errorf("statFS(missing dir) = %v, want its parent's free space", err)
 	}
 }
 
@@ -170,9 +151,9 @@ func TestRipCDNotEnoughFreeSpace(t *testing.T) {
 	cfg.Output.Music = music
 	cfg.Disc.EjectOnComplete = false
 	var statted []string
-	d := &daemon{cfg: cfg, log: newTestLogger(), cd: client, statFS: func(p string) (fsSpace, error) {
+	d := &daemon{cfg: cfg, log: newTestLogger(), cd: client, statFS: func(p string) (uint64, error) {
 		statted = append(statted, p)
-		return fsSpace{Free: 500_000_000}, nil
+		return 500_000_000, nil
 	}}
 	d.ripCD(ctx, testDevice, &retryOf{m: prior, path: priorPath})
 
