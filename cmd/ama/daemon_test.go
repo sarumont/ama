@@ -368,6 +368,11 @@ func TestRetryGate(t *testing.T) {
 	if got := d.RetryBlocked(&complete); !strings.Contains(got, "Only a failed rip") {
 		t.Errorf("complete rip: RetryBlocked = %q", got)
 	}
+	canceled := *errored
+	canceled.Status = manifest.StatusCanceled
+	if got := d.RetryBlocked(&canceled); !strings.Contains(got, "Only a failed rip") {
+		t.Errorf("canceled rip: RetryBlocked = %q", got)
+	}
 	if got := d.RetryBlocked(errored); !strings.Contains(got, "no longer in the drive") {
 		t.Errorf("disc not in drive: RetryBlocked = %q", got)
 	}
