@@ -86,7 +86,8 @@ ama/
 5. web/confirm.html: present top 3 to user
    → user selects or searches manually
    → confirmed TMDB ID written to manifest
-6. bluray/makemkv.go: rip all titles above minimum duration
+6. bluray/makemkv.go: rip each title that produces output (not skip or
+   duplicate), one makemkvcon run per title
    → a title whose duration no longer matches the title info (disc
      swapped after insertion) stops the rip with an error
 7. track classification from step 4 applied:
@@ -128,6 +129,11 @@ ama/
 Title selection is the most failure-prone part of any automated ripping
 pipeline. AMA applies the following rules in order:
 
+0. **Tracks that duplicate a lower-indexed track** → `duplicate`, not ripped.
+   Two tracks are duplicates when MakeMKV reports the same segment map (or,
+   without one, the same duration and size) and the same audio streams; the
+   lowest index is kept. Decoy playlists on obfuscated discs have their own
+   segment maps, so they are not caught here and fall through to rule 3.
 1. **Tracks with a secondary audio track flagged as commentary** → excluded
    from main feature candidacy entirely, placed in `extras/`. This check is
    authoritative and runs first: a commentary-flagged track is a commentary
@@ -141,6 +147,9 @@ pipeline. AMA applies the following rules in order:
 
 If every track on the disc is commentary-flagged, there is no clean track to
 prefer, so the longest track is still the feature.
+
+Only tracks that produce output are ripped, one `makemkvcon mkv` run per
+title; `skip` and `duplicate` tracks are never written to disk.
 
 The web UI surfaces any ambiguous classification decisions before the rip is
 considered complete.

@@ -94,6 +94,9 @@ const (
 	RoleExtra Role = "extra"
 	// RoleSkip is below makemkv.min_track_duration and is not ripped.
 	RoleSkip Role = "skip"
+	// RoleDuplicate plays the same content as a lower-indexed title and is
+	// not ripped.
+	RoleDuplicate Role = "duplicate"
 )
 
 // Manifest is the complete record of one rip.

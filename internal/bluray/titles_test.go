@@ -23,6 +23,13 @@ func commentaryTrack(index, duration int) Track {
 	return t
 }
 
+// segmentTrack builds a Track with MakeMKV's segment map set.
+func segmentTrack(index, duration int, segments string) Track {
+	t := track(index, duration)
+	t.SegmentsMap = segments
+	return t
+}
+
 // want is the part of a Classification a case asserts on, in result order.
 type want struct {
 	index       int
@@ -317,6 +324,102 @@ func TestClassify(t *testing.T) {
 				{index: 1, role: RoleCommentary},
 			},
 		},
+		{
+			name: "identical playlists of the feature are duplicates, not alternate cuts",
+			tracks: []Track{
+				segmentTrack(0, 7647, "1,2,3"),
+				segmentTrack(1, 7647, "1,2,3"),
+				segmentTrack(2, 7647, "1,2,3"),
+				segmentTrack(3, 659, "4"),
+			},
+			minTrackDuration: 60,
+			want: []want{
+				{index: 0, role: RoleFeature},
+				{index: 3, role: RoleExtra},
+				{index: 1, role: RoleDuplicate},
+				{index: 2, role: RoleDuplicate},
+			},
+		},
+		{
+			name:             "the lowest index is kept regardless of input order",
+			tracks:           []Track{segmentTrack(5, 7647, "1"), segmentTrack(2, 7647, "1")},
+			minTrackDuration: 60,
+			want: []want{
+				{index: 2, role: RoleFeature},
+				{index: 5, role: RoleDuplicate},
+			},
+		},
+		{
+			name: "duplicates take no edition number",
+			tracks: []Track{
+				segmentTrack(0, 1000, "1,2"),
+				segmentTrack(1, 1000, "1,2"),
+				segmentTrack(2, 950, "1,3"),
+			},
+			minTrackDuration: 60,
+			want: []want{
+				{index: 0, role: RoleFeature},
+				{index: 2, role: RoleAlternateCut, edition: "Alternate Cut 1", needsReview: true},
+				{index: 1, role: RoleDuplicate},
+			},
+		},
+		{
+			name: "commentary playlist over the feature's segments is not a duplicate",
+			tracks: []Track{
+				segmentTrack(0, 7647, "1,2"),
+				func() Track { t := commentaryTrack(1, 7647); t.SegmentsMap = "1,2"; return t }(),
+			},
+			minTrackDuration: 60,
+			want: []want{
+				{index: 0, role: RoleFeature},
+				{index: 1, role: RoleCommentary},
+			},
+		},
+		{
+			// A forced-subtitle stream (or any other extra stream) makes
+			// MakeMKV's size estimate differ.
+			name: "same segments with a different size is not a duplicate",
+			tracks: []Track{
+				func() Track { t := segmentTrack(0, 7647, "1,2"); t.SizeBytes = 100; return t }(),
+				func() Track { t := segmentTrack(1, 7647, "1,2"); t.SizeBytes = 101; return t }(),
+			},
+			minTrackDuration: 60,
+			want: []want{
+				{index: 0, role: RoleFeature},
+				{index: 1, role: RoleAlternateCut, edition: "Alternate Cut 1", needsReview: true},
+			},
+		},
+		{
+			name: "same duration and size stand in for a missing segment map",
+			tracks: []Track{
+				{Index: 0, DurationSeconds: 7647, SizeBytes: 100},
+				{Index: 1, DurationSeconds: 7647, SizeBytes: 100},
+				{Index: 2, DurationSeconds: 7647, SizeBytes: 200},
+			},
+			minTrackDuration: 60,
+			want: []want{
+				{index: 0, role: RoleFeature},
+				{index: 2, role: RoleAlternateCut, edition: "Alternate Cut 1", needsReview: true},
+				{index: 1, role: RoleDuplicate},
+			},
+		},
+		{
+			// Decoys have their own segment maps, so they are not
+			// duplicates; until there is a real obfuscated disc to learn a
+			// signal from, they surface as alternate cuts needing review.
+			name: "decoy playlists with distinct segment maps need review",
+			tracks: []Track{
+				segmentTrack(0, 7647, "1,2,3"),
+				segmentTrack(1, 7647, "3,1,2"),
+				segmentTrack(2, 7600, "2,1,3"),
+			},
+			minTrackDuration: 60,
+			want: []want{
+				{index: 0, role: RoleFeature},
+				{index: 1, role: RoleAlternateCut, edition: "Alternate Cut 1", needsReview: true},
+				{index: 2, role: RoleAlternateCut, edition: "Alternate Cut 2", needsReview: true},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -359,6 +462,10 @@ func TestClassifyReasons(t *testing.T) {
 		commentaryTrack(2, 400),
 		track(3, 200),
 		track(4, 30),
+		segmentTrack(5, 100, "7"),
+		segmentTrack(6, 100, "7"),
+		{Index: 7, DurationSeconds: 90, SizeBytes: 10},
+		{Index: 8, DurationSeconds: 90, SizeBytes: 10},
 	}, 60)
 
 	want := []string{
@@ -366,7 +473,11 @@ func TestClassifyReasons(t *testing.T) {
 		"duration within 10% of feature",
 		"audio track flagged as commentary",
 		"duration below feature threshold",
+		"duration below feature threshold",
+		"duration below feature threshold",
 		"duration below minimum track duration",
+		"same segments as title 5",
+		"same duration and size as title 7",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d classifications, want %d", len(got), len(want))
@@ -426,6 +537,7 @@ func TestRoleProducesOutput(t *testing.T) {
 		{RoleCommentary, true},
 		{RoleExtra, true},
 		{RoleSkip, false},
+		{RoleDuplicate, false},
 	}
 	for _, tt := range tests {
 		if got := tt.role.ProducesOutput(); got != tt.want {
@@ -444,6 +556,7 @@ func TestRoleSubdirectory(t *testing.T) {
 		{RoleCommentary, "extras"},
 		{RoleExtra, "extras"},
 		{RoleSkip, ""},
+		{RoleDuplicate, ""},
 	}
 	for _, tt := range tests {
 		if got := tt.role.Subdirectory(); got != tt.want {
@@ -463,6 +576,7 @@ func TestRoleValues(t *testing.T) {
 		{RoleCommentary, "commentary"},
 		{RoleExtra, "extra"},
 		{RoleSkip, "skip"},
+		{RoleDuplicate, "duplicate"},
 	}
 	for _, tt := range tests {
 		if string(tt.role) != tt.want {

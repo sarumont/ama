@@ -63,7 +63,9 @@ This is the most failure-prone component. Implement carefully:
 
 ```
 given all tracks from makemkvcon:
-  main_feature = longest track with no audio track flagged commentary
+  each track with the same segment map (else duration + size) and audio
+    streams as a lower-indexed track: role = "duplicate"   // not ripped
+  main_feature = longest remaining track with no audio track flagged commentary
   for each remaining track:
     if any_audio_track.has_commentary_flag:
       role = "commentary"      // authoritative: checked before duration

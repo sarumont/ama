@@ -119,10 +119,8 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		return
 	}
 	classifications := bluray.Classify(allTracks, d.cfg.MakeMKV.MinTrackDuration)
-	classByIndex := make(map[int]bluray.Classification, len(classifications))
 	var featureSeconds int
 	for _, c := range classifications {
-		classByIndex[c.Track.Index] = c
 		if c.Role == bluray.RoleFeature {
 			featureSeconds = c.Track.DurationSeconds
 		}
@@ -180,12 +178,27 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		return
 	}
 
+	// Only titles that produce output are ripped (skip and duplicate titles
+	// are not), one makemkvcon run each.
+	var toRip []bluray.Classification
+	var totalSeconds int
+	for _, c := range classifications {
+		if c.Role.ProducesOutput() {
+			toRip = append(toRip, c)
+			totalSeconds += c.Track.DurationSeconds
+		}
+	}
+
 	// One disc at a time, so the shared client's callback is this rip's
-	// alone until it returns.
+	// alone until it returns. Each run reports its own 0..Max progress, so
+	// overall progress weights each title by its duration and adds the
+	// titles already done.
 	progress := newProgressRecorder(path, d.log)
+	var doneSeconds, currentSeconds int
 	d.bluray.OnProgress = func(p bluray.Progress) {
-		if p.Max > 0 {
-			progress.record(p.Operation, 100*float64(p.Total)/float64(p.Max))
+		if p.Max > 0 && totalSeconds > 0 {
+			done := float64(doneSeconds) + float64(currentSeconds)*float64(p.Total)/float64(p.Max)
+			progress.record(p.Operation, 100*done/float64(totalSeconds))
 		}
 	}
 	defer func() { d.bluray.OnProgress = nil }()
@@ -195,7 +208,27 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 	}
 
 	stagingDir := filepath.Join(d.cfg.Output.Temp, m.ID)
-	rippedTracks, err := d.bluray.Rip(ctx, source, stagingDir)
+	rippedTracks := make([]bluray.Track, 0, len(toRip))
+	var mismatch error
+	for _, cls := range toRip {
+		currentSeconds = cls.Track.DurationSeconds
+		var t bluray.Track
+		t, err = d.bluray.Rip(ctx, source, cls.Track.Index, stagingDir)
+		if err != nil {
+			break
+		}
+		// Title info was read before confirmation, and an eject does not
+		// stop the pipeline, so a disc swapped since then would be ripped
+		// under the old disc's roles. Its titles' durations will not match;
+		// stop at the first one instead.
+		if diff := t.DurationSeconds - currentSeconds; diff < -2 || diff > 2 {
+			mismatch = fmt.Errorf("title %d runs %ds, title info said %ds; was the disc changed after insertion?",
+				t.Index, t.DurationSeconds, currentSeconds)
+			break
+		}
+		rippedTracks = append(rippedTracks, t)
+		doneSeconds += currentSeconds
+	}
 	canceled := d.closeCancelWindow(ctx)
 	if canceled {
 		// Even a cancel that landed as makemkvcon finished discards the titles.
@@ -209,54 +242,19 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		return // markIfCanceled records it
 	}
 	defer func() { _ = os.RemoveAll(stagingDir) }()
+	if mismatch != nil {
+		recordError(path, d.log, "matching ripped titles to title info", mismatch)
+		return
+	}
 
 	dir := manifest.Dir(root, m)
 	base := filepath.Base(dir)
 
-	// makemkvcon's --minlength drops every title under the threshold before
-	// assigning indices to whatever remains, so Rip()'s track indices are
-	// compacted relative to Info()'s absolute ones whenever any title on the
-	// disc falls short of makemkv.min_track_duration — the common case (menu
-	// loops, transitions). classByIndex is keyed by Info()'s absolute
-	// indices, so it cannot be looked up with Rip()'s directly; ripToSource
-	// reverses the compaction. See ripToSourceIndex's doc comment.
-	ripToSource := ripToSourceIndex(allTracks, d.cfg.MakeMKV.MinTrackDuration)
-
-	// Title info was read before confirmation, and an eject does not stop the
-	// pipeline, so a disc swapped since then would be ripped under the old
-	// disc's roles. Its titles' durations will not match; stop instead.
-	infoSeconds := make(map[int]int, len(allTracks))
-	for _, t := range allTracks {
-		infoSeconds[t.Index] = t.DurationSeconds
-	}
-	for _, t := range rippedTracks {
-		sourceIndex, ok := ripToSource[t.Index]
-		if !ok {
-			continue
-		}
-		if diff := t.DurationSeconds - infoSeconds[sourceIndex]; diff < -2 || diff > 2 {
-			recordError(path, d.log, "matching ripped titles to title info",
-				fmt.Errorf("title %d runs %ds, title info said %ds; was the disc changed after insertion?",
-					sourceIndex, t.DurationSeconds, infoSeconds[sourceIndex]))
-			return
-		}
-	}
-
 	var manifestTracks []manifest.Track
 	var mainFeaturePath, mainFeatureRel string
-	rippedIndex := make(map[int]bool, len(rippedTracks))
-	for _, t := range rippedTracks {
-		sourceIndex, ok := ripToSource[t.Index]
-		if !ok {
-			recordWarning(path, d.log, fmt.Sprintf("ripped title index %d has no corresponding source title, skipping", t.Index))
-			continue
-		}
-		rippedIndex[sourceIndex] = true
-		cls, ok := classByIndex[sourceIndex]
-		if !ok {
-			recordWarning(path, d.log, fmt.Sprintf("ripped title index %d (source title %d) has no classification, skipping", t.Index, sourceIndex))
-			continue
-		}
+	// rippedTracks[i] is toRip[i]'s title, by the index Rip was given.
+	for i, t := range rippedTracks {
+		cls, sourceIndex := toRip[i], t.Index
 
 		relName := outputFileName(base, sourceIndex, cls)
 		dest := filepath.Join(dir, relName)
@@ -289,22 +287,6 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		if cls.Role == bluray.RoleFeature {
 			mainFeaturePath, mainFeatureRel = dest, relName
 		}
-	}
-
-	// A classified, non-skip title that MakeMKV never wrote to disk: the
-	// commentary-below-minimum precedence rule (bluray.Classify's doc
-	// comment) can name a title "commentary" specifically to rescue it from
-	// "skip", but Rip's own --minlength still drops anything under
-	// makemkv.min_track_duration unconditionally. See this PR's description
-	// for the tradeoff; flagging it here rather than silently losing the
-	// track from the manifest.
-	for _, cls := range classifications {
-		if cls.Role == bluray.RoleSkip || rippedIndex[cls.Track.Index] {
-			continue
-		}
-		recordWarning(path, d.log, fmt.Sprintf(
-			"title %d classified as %q but makemkv.min_track_duration kept it from being ripped",
-			cls.Track.Index, cls.Role))
 	}
 
 	err = manifest.Update(path, func(mm *manifest.Manifest) error {
@@ -761,37 +743,6 @@ func subtitlesToManifest(streams []subtitle.SubtitleStream) []manifest.Subtitle 
 			Converted:             s.Converted,
 			ConversionError:       s.ConversionError,
 		})
-	}
-	return out
-}
-
-// ripToSourceIndex maps a title index as Rip() (and thus rippedTracks)
-// reports it back to the absolute index Info() (and thus classByIndex) uses.
-// MakeMKV's --minlength option filters out titles under the threshold
-// *before* numbering whatever remains — confirmed against MakeMKV's own
-// support forum ("filtering out titles with a smaller length happens before
-// numbering the titles"; e.g. with --minlength=1800, "Title #5 becomes
-// title id 0 and Title #12 becomes title id 1") — so Rip()'s indices are
-// compacted relative to Info()'s absolute ones whenever any title falls
-// under minTrackDuration, not just reused as-is. That filter looks only at
-// raw duration, with no notion of "commentary" (bluray.Classify's exemption
-// that keeps a short commentary track classified "commentary" rather than
-// "skip" does not save it from makemkvcon's own --minlength), so the
-// reconstruction here must do the same: filter purely on duration, not on
-// the classified role.
-//
-// allTracks must be in ascending Index order, which is what Client.Info
-// returns (collectTracks sorts by index) — the order --minlength's own
-// compaction preserves for whatever survives it.
-func ripToSourceIndex(allTracks []bluray.Track, minTrackDuration int) map[int]int {
-	out := make(map[int]int)
-	next := 0
-	for _, t := range allTracks {
-		if t.DurationSeconds < minTrackDuration {
-			continue
-		}
-		out[next] = t.Index
-		next++
 	}
 	return out
 }

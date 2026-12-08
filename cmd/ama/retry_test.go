@@ -61,8 +61,7 @@ func TestRetryDoesNotOverwriteArchivedRip(t *testing.T) {
 				fixtures: testutil.NewFixtureRunner(nonFatalTB{t}, filepath.Join("testdata", "bluray", "standard")),
 				tempRoot: temp,
 			},
-			MinLengthSeconds: cfg.MakeMKV.MinTrackDuration,
-			Log:              log,
+			Log: log,
 		},
 		tmdb: identify.New("token", tmdbSrv.Client(), tmdbSrv.URL),
 	}

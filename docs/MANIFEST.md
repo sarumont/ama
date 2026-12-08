@@ -153,7 +153,7 @@ top-level `progress` object, shared by Blu-ray and CD manifests:
 
 ```json
 "progress": {
-  "operation": "Saving all titles to MKV files",
+  "operation": "Saving to MKV file",
   "percent": 42.7,
   "updated_at": "2026-08-19T14:30:00Z"
 }
@@ -189,6 +189,10 @@ replaces an `error` or `canceled` rip at the same location, but never a
 | `alternate_cut` | Within 10% of feature duration — flagged for review |
 | `commentary` | Secondary audio track identified as commentary |
 | `extra` | Below feature threshold — placed in extras/ |
+
+Title selection also assigns `skip` (below `makemkv.min_track_duration`) and
+`duplicate` (same content as a lower-indexed title). Neither is ripped, so
+neither appears in a manifest's `tracks`.
 
 ## CD Manifest
 

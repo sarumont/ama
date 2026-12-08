@@ -395,7 +395,8 @@ type wantTrack struct {
 var (
 	stagesFullRip = []string{
 		"makemkvcon info:identifying",
-		"makemkvcon mkv:ripping",
+		"makemkvcon mkv:ripping", // title 0
+		"makemkvcon mkv:ripping", // title 1
 		"ffprobe:analyzing",
 		"ffmpeg:pending_ocr",
 		"pgsrip:pending_ocr",
@@ -562,7 +563,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			threshold:   &autoConfirm,
 			wantStatus:  manifest.StatusError,
 			wantStages:  []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
-			wantErrors:  []string{"ripping: makemkvcon: 1 titles saved, 1 failed"},
+			wantErrors:  []string{"ripping: makemkvcon: 0 titles saved, 1 failed"},
 			wantDir:     ironMan3Dir,
 			wantTMDB:    true,
 			wantStaging: true,
@@ -575,7 +576,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			discTitle:  "Iron Man 3",
 			confirm:    ironMan3,
 			wantStatus: manifest.StatusError,
-			wantStages: []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
+			wantStages: []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"}, // stops at title 0
 			wantErrors: []string{"matching ripped titles to title info: title 0 runs 7121s, title info said 7807s"},
 			wantDir:    ironMan3Dir,
 			wantTMDB:   true,
@@ -625,7 +626,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			threshold:       &autoConfirm,
 			cancelAsRipEnds: true,
 			wantStatus:      manifest.StatusCanceled,
-			wantStages:      []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
+			wantStages:      stagesFullRip[:3],
 			wantWarnings:    []string{"canceled from the web UI"},
 			wantDir:         ironMan3Dir,
 			wantTMDB:        true,
@@ -652,7 +653,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			discTitle:    "Iron Man 3",
 			threshold:    &autoConfirm,
 			wantStatus:   manifest.StatusComplete,
-			wantStages:   []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping", "radarr add:analyzing"},
+			wantStages:   []string{"makemkvcon info:identifying", "radarr add:analyzing"},
 			wantWarnings: []string{"no main feature was ripped; skipping subtitle analysis"},
 			wantDir:      ironMan3Dir,
 			wantTMDB:     true,
@@ -690,19 +691,39 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantProcessed: true,
 		},
 		{
-			// Source titles 0, 2 (menu loops) and 4 (short commentary) fall
-			// under --minlength=60, so the rip's 0 and 1 are source 1 and 3.
-			name:       "--minlength renumbering",
-			fixture:    "renumbered",
+			// Titles 0 and 2 (menu loops) are under min_track_duration and
+			// skipped; title 4 is too, but as a commentary it is still
+			// ripped, by its own index.
+			name:       "titles below the minimum",
+			fixture:    "below-minimum",
+			discTitle:  "Iron Man 3",
+			threshold:  &autoConfirm,
+			wantStatus: manifest.StatusComplete,
+			wantStages: slices.Concat(stagesFullRip[:3], []string{"makemkvcon mkv:ripping"}, stagesFullRip[3:]),
+			wantTracks: []wantTrack{
+				{manifest.RoleFeature, 1, ironMan3Dir + ".mkv"},
+				{manifest.RoleExtra, 3, filepath.Join("extras", ironMan3Dir+"_t03.mkv")},
+				{manifest.RoleCommentary, 4, filepath.Join("extras", ironMan3Dir+"_t04.mkv")},
+			},
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
+			// #97: title 1 plays the same segments as the feature, so it is
+			// a duplicate and never ripped (there is no mkv-t01 fixture).
+			name:       "duplicate playlist is not ripped",
+			fixture:    "duplicates",
 			discTitle:  "Iron Man 3",
 			threshold:  &autoConfirm,
 			wantStatus: manifest.StatusComplete,
 			wantStages: stagesFullRip,
 			wantTracks: []wantTrack{
-				{manifest.RoleFeature, 1, ironMan3Dir + ".mkv"},
-				{manifest.RoleExtra, 3, filepath.Join("extras", ironMan3Dir+"_t03.mkv")},
+				{manifest.RoleFeature, 0, ironMan3Dir + ".mkv"},
+				{manifest.RoleExtra, 2, filepath.Join("extras", ironMan3Dir+"_t02.mkv")},
 			},
-			wantWarnings:  []string{`title 4 classified as "commentary" but makemkv.min_track_duration kept it from being ripped`},
 			wantDir:       ironMan3Dir,
 			wantTMDB:      true,
 			wantRadarr:    radarrAddAndScan,
@@ -779,9 +800,8 @@ func TestRipBluRayPipeline(t *testing.T) {
 				cfg: cfg,
 				log: log,
 				bluray: &bluray.Client{
-					Runner:           makemkv,
-					MinLengthSeconds: cfg.MakeMKV.MinTrackDuration,
-					Log:              log,
+					Runner: makemkv,
+					Log:    log,
 				},
 				tmdb:             identify.New("token", tmdbSrv.Client(), tmdbSrv.URL),
 				subtitleAnalyzer: &subtitle.Analyzer{Runner: tools, Log: log},
@@ -849,7 +869,13 @@ func TestRipBluRayPipeline(t *testing.T) {
 				}
 			}
 			if tt.cancelAsRipEnds {
-				makemkv.onRipDone = cancelByUser
+				// The last title's run: standard rips titles 0 and 1.
+				var rips int
+				makemkv.onRipDone = func() {
+					if rips++; rips == 2 {
+						cancelByUser()
+					}
+				}
 			}
 			done := make(chan struct{})
 			var gotID string
@@ -986,7 +1012,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 			if len(tt.wantTracks) > 0 {
 				// The final 100% PRGV always lands, whatever the throttle dropped.
-				if p := m.Progress; tt.fixture == "standard" && (p == nil || p.Operation != "Saving all titles to MKV files" || p.Percent != 100) {
+				if p := m.Progress; tt.fixture == "standard" && (p == nil || p.Operation != "Saving to MKV file" || p.Percent != 100) {
 					t.Errorf("progress = %+v, want the rip's final PRGV", p)
 				}
 				if m.Output.MainFeature != tt.wantTracks[0].file {
