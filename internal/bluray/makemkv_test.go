@@ -458,6 +458,19 @@ func TestClientRipPartialFailure(t *testing.T) {
 			wantFailed: map[string]string{extra: "Failed to save title 1"},
 		},
 		{
+			// Two pieces of evidence for one title count once.
+			name:       "extra named by MSG:5003 and missing",
+			present:    []string{feature},
+			extraLine:  saveFailed,
+			wantFailed: map[string]string{extra: "Failed to save title 1"},
+		},
+		{
+			name:       "MSG:5003 naming an unknown file is ignored",
+			present:    []string{feature},
+			extraLine:  `MSG:5003,0,2,"Failed to save title 9 to file /out/OTHER_t09.mkv","Failed to save title %1 to file %2","9","/out/OTHER_t09.mkv"` + "\n",
+			wantFailed: map[string]string{extra: "missing"},
+		},
+		{
 			// A truncated file left on disk is not evidence on its own.
 			name:    "no evidence",
 			present: []string{feature, extra},

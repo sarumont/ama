@@ -224,6 +224,27 @@ func TestMarshalOmitsOtherVariant(t *testing.T) {
 	}
 }
 
+// TestLegacyTrackMarshalsOK checks a Blu-ray track written before per-track
+// status existed (#96) reads back and re-marshals as status "ok", error null.
+func TestLegacyTrackMarshalsOK(t *testing.T) {
+	legacy := []byte(`{"disc": {"type": "bluray"}, "tracks": [{"makemkv_index": 0, "role": "feature", "output_file": "a.mkv", "edition": null}]}`)
+	var m Manifest
+	if err := json.Unmarshal(legacy, &m); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	encoded, err := json.Marshal(&m)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	track := decodeAny(t, encoded).(map[string]any)["tracks"].([]any)[0].(map[string]any)
+	if track["status"] != "ok" {
+		t.Errorf("status = %v, want ok", track["status"])
+	}
+	if e, ok := track["error"]; !ok || e != nil {
+		t.Errorf("error = %v (present: %t), want an explicit null", e, ok)
+	}
+}
+
 // TestMarshalEmptyTracks checks a fresh manifest (no tracks ripped yet, as at
 // pending_confirmation or ripping) marshals tracks as [] rather than null.
 func TestMarshalEmptyTracks(t *testing.T) {

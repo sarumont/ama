@@ -482,8 +482,14 @@ func failedTitles(tracks []Track, messages []message, outputDir string, failed i
 		if _, ok := reasons[i]; ok {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(outputDir, name)); err != nil {
+		// Only "does not exist" is evidence; any other stat failure says
+		// nothing about whether the title ripped.
+		_, err := os.Stat(filepath.Join(outputDir, name))
+		switch {
+		case errors.Is(err, os.ErrNotExist):
 			reasons[i] = "output file " + name + " missing"
+		case err != nil:
+			return nil, fmt.Errorf("checking output file: %w", err)
 		}
 	}
 	if len(reasons) != failed {
