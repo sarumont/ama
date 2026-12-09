@@ -466,6 +466,8 @@ func TestRipBluRayPipeline(t *testing.T) {
 		retry          bool
 		retryOtherDisc bool
 		retryLabel     string // the errored rip's disc label; default discTitle
+		wantMethod     string // default "bdmv+tmdb"
+		wantLabel      string // disc.label; default discTitle
 		// freeBytes is the fake free space on output.temp and the library,
 		// one filesystem; 0 means plenty.
 		freeBytes uint64
@@ -559,6 +561,8 @@ func TestRipBluRayPipeline(t *testing.T) {
 			name:          "no META/DL falls back to the volume label",
 			fixture:       "standard",
 			volumeLabel:   "MARVELS_IRON_MAN_3_BLU_RAY",
+			wantMethod:    "volume_label+tmdb",
+			wantLabel:     "MARVELS_IRON_MAN_3_BLU_RAY",
 			threshold:     &autoConfirm,
 			wantStatus:    manifest.StatusComplete,
 			wantStages:    stagesFullRip,
@@ -849,6 +853,26 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantProcessed: true,
 		},
 		{
+			// The reverse: the errored rip had a BDMV title, this read falls
+			// back to the volume label. Same disc once normalized; the
+			// confirmed identification (and its method) is reused.
+			name:          "retry falling back to the volume label",
+			fixture:       "standard",
+			volumeLabel:   "IRON_MAN_3",
+			retry:         true,
+			retryLabel:    "Iron Man 3",
+			wantLabel:     "IRON_MAN_3",
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantWarnings:  []string{"no BDMV metadata found"},
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
 			name:           "retry with a different disc in the drive",
 			fixture:        "empty",
 			discTitle:      "Iron Man 3",
@@ -1124,10 +1148,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 			if m.Identification.ConfirmedBy != wantConfirmedBy {
 				t.Errorf("confirmed_by = %q, want %q", m.Identification.ConfirmedBy, wantConfirmedBy)
 			}
-			wantMethod, wantLabel := "bdmv+tmdb", tt.discTitle
-			if query, _ := identify.Normalize(tt.volumeLabel); tt.discTitle == "" && query != "" {
-				wantMethod, wantLabel = "volume_label+tmdb", tt.volumeLabel
-			}
+			wantMethod, wantLabel := cmp.Or(tt.wantMethod, "bdmv+tmdb"), cmp.Or(tt.wantLabel, tt.discTitle)
 			if m.Identification.Method != wantMethod {
 				t.Errorf("method = %q, want %q", m.Identification.Method, wantMethod)
 			}

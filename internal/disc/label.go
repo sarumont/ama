@@ -66,8 +66,11 @@ func VolumeLabel(r io.ReaderAt) (string, error) {
 	length := binary.LittleEndian.Uint32(sector[16:])
 	location := int64(binary.LittleEndian.Uint32(sector[20:]))
 
+	// Deliberately simpler than ECMA-167 3/8.4: the first descriptor of each
+	// kind wins (no sequence numbers), Volume Descriptor Pointers are not
+	// followed and the Reserve VDS is not tried. A pressed BD-ROM has one
+	// LVD in one sequence, and a missed label only costs the TMDB query.
 	var pvdLabel string
-
 loop:
 	for i := int64(0); i < min(int64(length/udfSectorSize), udfMaxVDSSectors); i++ {
 		if _, err := r.ReadAt(sector, (location+i)*udfSectorSize); err != nil {

@@ -88,6 +88,24 @@ func TestVolumeLabel(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "length byte past the field is ignored",
+			img: udfImage(dstring8(32, "IRON_MAN_3"), func() []byte {
+				b := dstring8(128, "JUNK")
+				b[127] = 200
+				return b
+			}()),
+			want: "IRON_MAN_3",
+		},
+		{
+			name: "descriptor at the wrong location is ignored",
+			img: func() []byte {
+				img := udfImage(dstring8(32, "IRON_MAN_3"), dstring8(128, "MISPLACED"))
+				binary.LittleEndian.PutUint32(img[33*udfSectorSize+12:], 99)
+				return img
+			}(),
+			want: "IRON_MAN_3",
+		},
+		{
 			name:    "not UDF",
 			img:     make([]byte, (udfAVDPSector+1)*udfSectorSize),
 			wantErr: true,
