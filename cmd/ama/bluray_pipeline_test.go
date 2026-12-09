@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -428,10 +429,11 @@ func TestRipBluRayPipeline(t *testing.T) {
 	autoConfirm := 0.9
 
 	tests := []struct {
-		name      string
-		fixture   string
-		discTitle string // BDMV META/DL title; "" for a disc with none
-		tmdbDown  bool
+		name        string
+		fixture     string
+		discTitle   string // BDMV META/DL title; "" for a disc with none
+		volumeLabel string // UDF volume label; "" for none
+		tmdbDown    bool
 		// runtimeLimited answers TMDB /movie/{id} with 429.
 		runtimeLimited bool
 		threshold      *float64
@@ -463,6 +465,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 		// disc label than the disc in the drive.
 		retry          bool
 		retryOtherDisc bool
+		retryLabel     string // the errored rip's disc label; default discTitle
+		wantMethod     string // default "bdmv+tmdb"
+		wantLabel      string // disc.label; default discTitle
 		// freeBytes is the fake free space on output.temp and the library,
 		// one filesystem; 0 means plenty.
 		freeBytes uint64
@@ -540,6 +545,40 @@ func TestRipBluRayPipeline(t *testing.T) {
 			// branch beside it is unreachable.
 			name:          "BDMV read error (no META/DL)",
 			fixture:       "standard",
+			confirm:       ironMan3,
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantWarnings:  []string{"no BDMV metadata found"},
+			wantDir:       ironMan3Dir,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
+			// #90: no META/DL, but the volume label still finds and
+			// auto-confirms the movie, so Radarr gets its TMDB ID.
+			name:          "no META/DL falls back to the volume label",
+			fixture:       "standard",
+			volumeLabel:   "MARVELS_IRON_MAN_3_BLU_RAY",
+			wantMethod:    "volume_label+tmdb",
+			wantLabel:     "MARVELS_IRON_MAN_3_BLU_RAY",
+			threshold:     &autoConfirm,
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantWarnings:  []string{"no BDMV metadata found"},
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
+			// A generic volume label normalizes to nothing: no TMDB search.
+			name:          "generic volume label is not a query",
+			fixture:       "standard",
+			volumeLabel:   "BDROM",
 			confirm:       ironMan3,
 			wantStatus:    manifest.StatusComplete,
 			wantStages:    stagesFullRip,
@@ -796,6 +835,44 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantTMDB:   true,
 		},
 		{
+			// The errored rip fell back to the volume label; the BDMV title
+			// read this time still names the same disc.
+			name:          "retry of a rip named by its volume label",
+			fixture:       "standard",
+			discTitle:     "Iron Man 3",
+			volumeLabel:   "IRON_MAN_3",
+			retry:         true,
+			retryLabel:    "IRON_MAN_3",
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
+			// The reverse: the errored rip had a BDMV title, this read falls
+			// back to the volume label. Same disc once normalized; the
+			// confirmed identification (and its method) is reused.
+			name:          "retry falling back to the volume label",
+			fixture:       "standard",
+			volumeLabel:   "IRON_MAN_3",
+			retry:         true,
+			retryLabel:    "Iron Man 3",
+			wantLabel:     "IRON_MAN_3",
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantWarnings:  []string{"no BDMV metadata found"},
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
 			name:           "retry with a different disc in the drive",
 			fixture:        "empty",
 			discTitle:      "Iron Man 3",
@@ -900,7 +977,7 @@ func TestRipBluRayPipeline(t *testing.T) {
 				prior := manifest.New(manifest.DiscTypeBluRay, testDevice)
 				prior.Status = manifest.StatusError
 				prior.Errors = []string{"ripping: drive read error"}
-				label := tt.discTitle
+				label := cmp.Or(tt.retryLabel, tt.discTitle)
 				if tt.retryOtherDisc {
 					label = "Other Disc"
 				}
@@ -940,8 +1017,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 
 			mounted := disc.MountedDisc{
-				Kind: disc.KindBluRay,
-				Root: writeBDMV(t, tt.discTitle),
+				Kind:        disc.KindBluRay,
+				Root:        writeBDMV(t, tt.discTitle),
+				VolumeLabel: tt.volumeLabel,
 				Release: func() error {
 					released.Store(true)
 					return nil
@@ -1069,6 +1147,13 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 			if m.Identification.ConfirmedBy != wantConfirmedBy {
 				t.Errorf("confirmed_by = %q, want %q", m.Identification.ConfirmedBy, wantConfirmedBy)
+			}
+			wantMethod, wantLabel := cmp.Or(tt.wantMethod, "bdmv+tmdb"), cmp.Or(tt.wantLabel, tt.discTitle)
+			if m.Identification.Method != wantMethod {
+				t.Errorf("method = %q, want %q", m.Identification.Method, wantMethod)
+			}
+			if got := derefString(m.Disc.Label); !tt.retryOtherDisc && got != wantLabel {
+				t.Errorf("disc label = %q, want %q", got, wantLabel)
 			}
 			// Title info and TMDB runtimes are recorded before confirmation.
 			if tt.fixture == "standard" && m.Disc.FeatureDurationSeconds != 7807 {

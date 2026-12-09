@@ -34,7 +34,7 @@ tooling (subtitle OCR processor, Radarr integration, extras sorting workflow).
   },
 
   "identification": {
-    "method": "bdmv+tmdb",
+    "method": "volume_label+tmdb",
     "tmdb_id": 68721,
     "imdb_id": "tt1300854",
     "title": "Iron Man 3",

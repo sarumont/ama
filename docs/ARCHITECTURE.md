@@ -30,6 +30,7 @@ ama/
     disc/
       detect.go            # /dev/sr* polling, disc insertion events
       type.go              # disc type detection (BD vs CD)
+      label.go             # UDF volume label reader
     bluray/
       makemkv.go           # makemkvcon CLI wrapper
       bdmv.go              # BDMV/META/DL XML reader
@@ -77,6 +78,7 @@ ama/
 2. disc/type.go: confirm BD (not CD/DVD)
 3. bluray/bdmv.go: read BDMV/META/DL/*.xml
    → disc title, year (if present)
+   → no title: fall back to the UDF volume label (disc/label.go)
 4. identify/tmdb.go: search TMDB
    → ranked candidates (title, year, poster, TMDB ID)
    → runtime for each of the top 3 (/movie/{id})

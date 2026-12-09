@@ -44,14 +44,29 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 			year = *discInfo.Year
 		}
 	}
+	// Many discs carry no BDMV title; the raw volume label usually still
+	// normalizes to a usable query (#90). A generic one ("BDROM") does not.
+	if query, _ := identify.Normalize(mounted.VolumeLabel); label == "" && query != "" {
+		label = mounted.VolumeLabel
+		m.Identification.Method = "volume_label+tmdb"
+	}
 	if label != "" {
 		l := label
 		m.Disc.Label = &l
 	}
 	if retry != nil {
 		// A label the errored rip never read cannot be compared; driveRip
-		// already vouches the disc stayed in the drive.
-		if prior := derefString(retry.m.Disc.Label); retry.m.Disc.Type != manifest.DiscTypeBluRay || prior != "" && prior != label {
+		// already vouches the disc stayed in the drive. Either source may
+		// have named the disc either time (a failed BDMV read falls back to
+		// the volume label), so labels match once normalized: "Iron Man 3"
+		// is "IRON_MAN_3".
+		prior := derefString(retry.m.Disc.Label)
+		priorQuery, _ := identify.Normalize(prior)
+		sameDisc := func(l string) bool {
+			q, _ := identify.Normalize(l)
+			return l == prior || q != "" && q == priorQuery
+		}
+		if retry.m.Disc.Type != manifest.DiscTypeBluRay || prior != "" && !sameDisc(label) && !sameDisc(mounted.VolumeLabel) {
 			recordError(retry.path, d.log, "retrying", fmt.Errorf("the disc in the drive (label %q) is not this rip's disc", label))
 			return ""
 		}
