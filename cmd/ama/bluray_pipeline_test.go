@@ -102,6 +102,9 @@ type fakeMakeMKV struct {
 	// writes a partial title, closes ripStarted and blocks until ctx is
 	// cancelled.
 	ripStarted chan struct{}
+	// ripErr, if set, makes makemkvcon mkv write a partial title and fail
+	// with it, like a drive read error mid-rip.
+	ripErr error
 	// onRipDone, if set, runs as a successful makemkvcon mkv is returning.
 	onRipDone func()
 }
@@ -121,12 +124,15 @@ func (f *fakeMakeMKV) Run(ctx context.Context, name string, onLine func([]byte) 
 		stage = "makemkvcon mkv"
 	}
 	f.stages.observe(stage)
-	if staging != "" && f.ripStarted != nil {
+	if staging != "" && (f.ripStarted != nil || f.ripErr != nil) {
 		if err := os.MkdirAll(staging, 0o755); err != nil {
 			return err
 		}
 		if err := os.WriteFile(filepath.Join(staging, "partial.mkv"), []byte("partial"), 0o644); err != nil {
 			return err
+		}
+		if f.ripErr != nil {
+			return f.ripErr
 		}
 		close(f.ripStarted)
 		<-ctx.Done()
@@ -441,6 +447,8 @@ func TestRipBluRayPipeline(t *testing.T) {
 		// cancelDuringRip hangs makemkvcon mkv and cancels it via
 		// cancelActive, as the web UI's Cancel button does.
 		cancelDuringRip bool
+		// ripFails makes makemkvcon mkv write a partial title and then fail.
+		ripFails bool
 		// cancelWhilePending cancels via cancelActive once the pipeline
 		// asks for confirmation.
 		cancelWhilePending bool
@@ -469,7 +477,6 @@ func TestRipBluRayPipeline(t *testing.T) {
 		wantRadarr    []string
 		wantArr       *manifest.Arr // Added/ImportTriggered only
 		wantProcessed bool
-		wantStaging   bool // staging dir still present afterwards
 	}{
 		{
 			name:          "auto-confirm",
@@ -589,6 +596,19 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantStatus: manifest.StatusError,
 			wantStages: []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
 			wantErrors: []string{"ripping: main feature (title 0) failed: Failed to save title 0"},
+			wantDir:    ironMan3Dir,
+			wantTMDB:   true,
+		},
+		{
+			// #95: a rip that fails mid-way leaves no staging behind.
+			name:       "rip fails mid-way",
+			fixture:    "standard",
+			discTitle:  "Iron Man 3",
+			threshold:  &autoConfirm,
+			ripFails:   true,
+			wantStatus: manifest.StatusError,
+			wantStages: []string{"makemkvcon info:identifying", "makemkvcon mkv:ripping"},
+			wantErrors: []string{"ripping: makemkvcon: drive read error"},
 			wantDir:    ironMan3Dir,
 			wantTMDB:   true,
 		},
@@ -823,6 +843,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 			if tt.cancelDuringRip {
 				makemkv.ripStarted = make(chan struct{})
+			}
+			if tt.ripFails {
+				makemkv.ripErr = errors.New("drive read error")
 			}
 			d := &daemon{
 				cfg: cfg,
@@ -1130,9 +1153,9 @@ func TestRipBluRayPipeline(t *testing.T) {
 					m.Radarr.Added, m.Radarr.ImportTriggered, tt.wantArr.Added, tt.wantArr.ImportTriggered)
 			}
 
-			_, err := os.Stat(filepath.Join(temp, m.ID))
-			if gotStaging := err == nil; gotStaging != tt.wantStaging {
-				t.Errorf("staging dir present = %v, want %v", gotStaging, tt.wantStaging)
+			// #95: no rip, however it ends, leaves its staging dir behind.
+			if _, err := os.Stat(filepath.Join(temp, m.ID)); !os.IsNotExist(err) {
+				t.Errorf("staging dir still present (stat err %v)", err)
 			}
 		})
 	}
