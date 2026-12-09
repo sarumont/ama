@@ -82,7 +82,9 @@ loop:
 				return label, nil
 			}
 		case udfTagPVD:
-			pvdLabel = decodeDString(sector[24 : 24+32])
+			if pvdLabel == "" {
+				pvdLabel = decodeDString(sector[24 : 24+32])
+			}
 		case udfTagTD:
 			break loop
 		}
