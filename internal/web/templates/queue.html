@@ -6,7 +6,8 @@
   Data: queueViewData (handlers.go) — CurrentPath, and Current, which is nil
   for the empty state (no disc in the drive / nothing active). With nothing
   active, Current may be an errored rip whose disc is still in the drive
-  (Retryable), shown with a Retry button (#91).
+  (Retryable), shown with a Retry button (#91), or a Replace button when an
+  existing rip stopped it (Replaces, #77).
 
   queue-panel is also executed directly by handleQueuePanel for
   GET /api/queue, outside of "layout" — see handlers.go — so it must render
@@ -50,6 +51,9 @@
     <p class="progress-note">Analyzing subtitles.</p>
   {{else if eq .Status "pending_ocr"}}
     <p class="progress-note">Running subtitle OCR{{if .OCRTotal}} — {{.OCRDone}}/{{.OCRTotal}} streams converted{{end}}.</p>
+  {{else if .Replaces}}
+    <p class="progress-note">A rip of this disc already exists at its location. The disc is still in the drive, so it can replace that rip: the existing rip's media is deleted and this disc is ripped in its place.</p>
+    {{template "replace-button" .ID}}
   {{else if .Retryable}}
     <p class="progress-note">This rip failed. The disc is still in the drive, so it can be retried without ejecting it; a confirmed identification is reused.</p>
     {{template "retry-button" .ID}}

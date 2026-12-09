@@ -75,6 +75,11 @@ type Retrier interface {
 	// Retry queues the errored rip m, whose manifest is at path, to be
 	// re-run, or returns why it cannot be.
 	Retry(m *manifest.Manifest, path string) error
+	// Replaces reports whether the errored rip m stopped because an existing
+	// rip holds its location, so it must be replaced, not retried (#77).
+	Replaces(m *manifest.Manifest) bool
+	// Replace is Retry over that existing rip, which it deletes first.
+	Replace(m *manifest.Manifest, path string) error
 }
 
 // Server is the AMA web server.
@@ -191,7 +196,8 @@ func (s *Server) routes() *http.ServeMux {
 	// User actions (#23) — the only writes docs/CLAUDE.md's "Web UI is
 	// read-mostly" allows: confirm disc ID, override a track's role, set a
 	// forced subtitle track, delete a finished rip (#77), retry a failed rip
-	// (#91), cancel the rip in progress (#99).
+	// (#91) or replace the existing rip that stopped it (#77), cancel the rip
+	// in progress (#99).
 	mux.HandleFunc("POST /confirm/{id}", s.handleConfirmSubmit)
 	mux.HandleFunc("POST /api/tracks/{id}/{index}/role", s.handleTrackRole)
 	mux.HandleFunc("POST /api/subtitles/{id}/{stream_index}/forced", s.handleSubtitleForced)
@@ -200,6 +206,7 @@ func (s *Server) routes() *http.ServeMux {
 	// cross-origin (CSRF) requests.
 	mux.Handle("DELETE /history/{id}", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleDelete)))
 	mux.Handle("POST /history/{id}/retry", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleRetry)))
+	mux.Handle("POST /history/{id}/replace", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleReplace)))
 	// The manual escape valve for a wedged rip (#99); also CSRF-protected.
 	mux.Handle("POST /cancel/{id}", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleCancel)))
 

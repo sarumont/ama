@@ -52,7 +52,9 @@ func TestRetryDoesNotOverwriteArchivedRip(t *testing.T) {
 	tmdbSrv := newTMDBServer(t, true, false, &calls, &movieCalls)
 	cfg := config.Default()
 	cfg.Output.Movies, cfg.Output.Temp = movies, temp
+	cfg.Disc.EjectOnComplete = true
 	log := newTestLogger()
+	var ejects atomic.Int32
 	d := &daemon{
 		cfg: cfg,
 		log: log,
@@ -64,11 +66,16 @@ func TestRetryDoesNotOverwriteArchivedRip(t *testing.T) {
 			MinLengthSeconds: cfg.MakeMKV.MinTrackDuration,
 			Log:              log,
 		},
-		tmdb: identify.New("token", tmdbSrv.Client(), tmdbSrv.URL),
+		tmdb:  identify.New("token", tmdbSrv.Client(), tmdbSrv.URL),
+		eject: func(context.Context) error { ejects.Add(1); return nil },
 	}
 
-	mounted := disc.MountedDisc{Kind: disc.KindBluRay, Root: writeBDMV(t, label)}
-	d.ripBluRay(ctx, testDevice, mounted, &retryOf{m: prior, path: priorPath})
+	mounted := disc.MountedDisc{Kind: disc.KindBluRay, Root: writeBDMV(t, label), Release: func() error { return nil }}
+	d.ripDisc(ctx, testDevice, mounted, &retryOf{m: prior, path: priorPath})
+	// Left in the drive for a Replace (#77).
+	if n := ejects.Load(); n != 0 {
+		t.Errorf("ejects = %d, want 0", n)
+	}
 
 	got, err := manifest.Read(archivedPath)
 	if err != nil {
@@ -83,6 +90,12 @@ func TestRetryDoesNotOverwriteArchivedRip(t *testing.T) {
 	}
 	if m.Status != manifest.StatusError || len(m.Errors) == 0 || !strings.Contains(m.Errors[len(m.Errors)-1], "relocating manifest") {
 		t.Errorf("retried manifest = {status %s, errors %q}, want the relocate refusal", m.Status, m.Errors)
+	}
+	if !d.Replaces(m) {
+		t.Error("Replaces(errored rip) = false, want true: the archived rip is in its way")
+	}
+	if d.Replaces(got) {
+		t.Error("Replaces(archived rip) = true, want false")
 	}
 }
 

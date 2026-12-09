@@ -1422,18 +1422,28 @@ func TestQueuePanelOffersCancel(t *testing.T) {
 
 // --- POST /history/:id/retry (#91) ------------------------------------------
 
-// fakeRetrier blocks every rip with blocked (or none, if ""), and records
-// the manifest paths Retry was called with, failing with err if set.
+// fakeRetrier blocks every rip with blocked (or none, if ""), reports
+// replaces from Replaces, and records the manifest paths Retry and Replace
+// were called with, failing with err if set.
 type fakeRetrier struct {
-	blocked string
-	err     error
-	calls   []string
+	blocked      string
+	replaces     bool
+	err          error
+	calls        []string
+	replaceCalls []string
 }
 
 func (f *fakeRetrier) RetryBlocked(*manifest.Manifest) string { return f.blocked }
 
 func (f *fakeRetrier) Retry(_ *manifest.Manifest, path string) error {
 	f.calls = append(f.calls, path)
+	return f.err
+}
+
+func (f *fakeRetrier) Replaces(*manifest.Manifest) bool { return f.replaces }
+
+func (f *fakeRetrier) Replace(_ *manifest.Manifest, path string) error {
+	f.replaceCalls = append(f.replaceCalls, path)
 	return f.err
 }
 
@@ -1448,6 +1458,7 @@ func TestHandleRetryRip(t *testing.T) {
 		name     string
 		retrier  *fakeRetrier // nil: no Retrier configured
 		id       string
+		replace  bool   // POST /replace (#77) instead of /retry
 		site     string // Sec-Fetch-Site; "" for same-origin
 		wantCode int
 		wantCall bool
@@ -1461,6 +1472,32 @@ func TestHandleRetryRip(t *testing.T) {
 			wantCode:   http.StatusOK,
 			wantCall:   true,
 			wantDetail: `hx-post="/history/` + badDisc + `/retry"`,
+		},
+		{
+			name:       "replace",
+			retrier:    &fakeRetrier{replaces: true},
+			id:         badDisc,
+			replace:    true,
+			wantCode:   http.StatusOK,
+			wantCall:   true,
+			wantDetail: `hx-post="/history/` + badDisc + `/replace"`,
+		},
+		{
+			name:       "replace refused",
+			retrier:    &fakeRetrier{replaces: true, err: errors.New("nothing to replace")},
+			id:         badDisc,
+			replace:    true,
+			wantCode:   http.StatusConflict,
+			wantCall:   true,
+			wantDetail: "Replace existing rip",
+		},
+		{
+			name:     "replace cross-site",
+			retrier:  &fakeRetrier{replaces: true},
+			id:       badDisc,
+			replace:  true,
+			site:     "cross-site",
+			wantCode: http.StatusForbidden,
 		},
 		{
 			name:       "blocked",
@@ -1516,7 +1553,11 @@ func TestHandleRetryRip(t *testing.T) {
 				}
 			}
 
-			req := httptest.NewRequest(http.MethodPost, "/history/"+tt.id+"/retry", nil)
+			action := "/retry"
+			if tt.replace {
+				action = "/replace"
+			}
+			req := httptest.NewRequest(http.MethodPost, "/history/"+tt.id+action, nil)
 			if tt.site != "" {
 				req.Header.Set("Sec-Fetch-Site", tt.site)
 			}
@@ -1531,6 +1572,12 @@ func TestHandleRetryRip(t *testing.T) {
 			var calls []string
 			if tt.retrier != nil {
 				calls = tt.retrier.calls
+				if tt.replace {
+					if len(calls) > 0 {
+						t.Fatalf("Replace also called Retry: %q", calls)
+					}
+					calls = tt.retrier.replaceCalls
+				}
 			}
 			wantCalls := 0
 			if tt.wantCall {
@@ -1568,18 +1615,28 @@ func TestQueueShowsRetryableRip(t *testing.T) {
 	copyFile(t, filepath.Join(testdataMovies, rel), filepath.Join(movies, rel))
 
 	for _, tc := range []struct {
-		blocked string
-		want    bool
-	}{{"", true}, {"disc gone", false}} {
+		blocked     string
+		replaces    bool
+		wantRetry   bool
+		wantReplace bool
+	}{
+		{"", false, true, false},
+		{"disc gone", false, false, false},
+		{"", true, false, true}, // #77
+		{"disc gone", true, false, false},
+	} {
 		cfg := config.Default()
 		cfg.Output.Movies = movies
-		srv, err := New(Options{Config: cfg, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Retrier: &fakeRetrier{blocked: tc.blocked}})
+		srv, err := New(Options{Config: cfg, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Retrier: &fakeRetrier{blocked: tc.blocked, replaces: tc.replaces}})
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
 		body := get(t, srv, "/api/queue").Body.String()
-		if got := strings.Contains(body, "/retry"); got != tc.want {
-			t.Errorf("blocked %q: queue shows retry = %v, want %v; body: %s", tc.blocked, got, tc.want, body)
+		if got := strings.Contains(body, "/retry"); got != tc.wantRetry {
+			t.Errorf("blocked %q, replaces %v: queue shows retry = %v, want %v; body: %s", tc.blocked, tc.replaces, got, tc.wantRetry, body)
+		}
+		if got := strings.Contains(body, "/replace"); got != tc.wantReplace {
+			t.Errorf("blocked %q, replaces %v: queue shows replace = %v, want %v; body: %s", tc.blocked, tc.replaces, got, tc.wantReplace, body)
 		}
 	}
 }

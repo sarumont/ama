@@ -133,6 +133,9 @@ type statusView struct {
 	// Retryable is set for an errored rip whose disc is still in the drive
 	// (#91), the only kind of errored rip the queue shows.
 	Retryable bool
+	// Replaces is set for a Retryable rip stopped by an existing rip at its
+	// location, which it must replace instead (#77).
+	Replaces bool
 }
 
 func buildStatusView(m *manifest.Manifest) statusView {
@@ -258,6 +261,7 @@ func (s *Server) activeQueueView() (queueViewData, error) {
 	case retryable != nil:
 		v := buildStatusView(retryable)
 		v.Retryable = true
+		v.Replaces = s.retry.Replaces(retryable)
 		data.Current = &v
 	}
 	return data, nil
@@ -1073,6 +1077,9 @@ type historyDetailViewData struct {
 	// RetryBlocked, for an errored rip, is why it cannot be retried now; ""
 	// if it can (#91).
 	RetryBlocked string
+	// Replaces, for an errored rip, is set when an existing rip at its
+	// location stopped it, so it must be replaced, not retried (#77).
+	Replaces bool
 }
 
 // handleHistoryDetail renders "/history/:id" for any manifest (not only
@@ -1111,6 +1118,7 @@ func (s *Server) handleHistoryDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	if entry.Manifest.Status == manifest.StatusError {
 		data.RetryBlocked = s.retryBlocked(entry.Manifest)
+		data.Replaces = s.retry != nil && s.retry.Replaces(entry.Manifest)
 	}
 	s.render(w, http.StatusOK, "history_detail.html", data)
 }
@@ -1122,6 +1130,17 @@ func (s *Server) handleHistoryDetail(w http.ResponseWriter, r *http.Request) {
 // to the queue. The daemon (Options.Retrier) decides whether it can be;
 // refusals are plain-text 409s, which the page shows inline.
 func (s *Server) handleRetry(w http.ResponseWriter, r *http.Request) {
+	s.queueRetry(w, r, false)
+}
+
+// handleReplace ("POST /history/:id/replace") is handleRetry for an errored
+// rip stopped by an existing rip at its location: the daemon deletes that
+// rip, keeping its manifest and log for audit, and rips in its place (#77).
+func (s *Server) handleReplace(w http.ResponseWriter, r *http.Request) {
+	s.queueRetry(w, r, true)
+}
+
+func (s *Server) queueRetry(w http.ResponseWriter, r *http.Request, replace bool) {
 	id := r.PathValue("id")
 	entries, err := s.loadManifests()
 	if err != nil {
@@ -1138,11 +1157,15 @@ func (s *Server) handleRetry(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, reason, http.StatusConflict)
 		return
 	}
-	if err := s.retry.Retry(entry.Manifest, entry.Path); err != nil {
+	queue := s.retry.Retry
+	if replace {
+		queue = s.retry.Replace
+	}
+	if err := queue(entry.Manifest, entry.Path); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	s.log.Info("queued rip retry", "id", id)
+	s.log.Info("queued rip retry", "id", id, "replace", replace)
 	w.Header().Set("HX-Redirect", "/")
 	w.WriteHeader(http.StatusOK)
 }

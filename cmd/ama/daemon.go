@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,10 @@ type daemon struct {
 	// replay is an event waitForConfirmation consumed but left for
 	// runPipeline to handle. Pipeline goroutine only.
 	replay *disc.Event
+	// keepDisc is set by a ripper whose rip stopped because a rip of the disc
+	// already exists (errRipExists), so ripDisc leaves the disc in the drive
+	// for a Replace (#77). Pipeline goroutine only.
+	keepDisc bool
 	// disc is held while handleDisc processes a disc and is shared with the
 	// web server, which TryLocks it for the whole of a rip deletion: a
 	// manifest can read status error while its pipeline is still writing
@@ -395,9 +400,11 @@ func (d *daemon) handleDisc(ctx context.Context, device string, retry *retryOf) 
 // disc in the drive is not the retried rip's, or no manifest could be
 // written — or when ctx was cancelled by shutdown, which leaves the rip
 // unfinished. Ejecting an errored rip's disc means it cannot be retried
-// (RetryBlocked) without reinserting it. mounted.Release must be safe to call
-// again, as handleDisc makes it.
+// (RetryBlocked) without reinserting it, so a rip stopped by an existing rip
+// of the disc (keepDisc) is not ejected: it is waiting on a Replace (#77).
+// mounted.Release must be safe to call again, as handleDisc makes it.
 func (d *daemon) ripDisc(ctx context.Context, device string, mounted disc.MountedDisc, retry *retryOf) (ripID string) {
+	d.keepDisc = false
 	ripCtx, cancel := context.WithCancelCause(ctx)
 	d.setActive(&activeRip{cancel: cancel})
 	if mounted.Kind == disc.KindBluRay {
@@ -407,7 +414,7 @@ func (d *daemon) ripDisc(ctx context.Context, device string, mounted disc.Mounte
 	}
 	d.setActive(nil)
 	cancel(nil)
-	if ripID != "" && ctx.Err() == nil {
+	if ripID != "" && ctx.Err() == nil && !d.keepDisc {
 		// The drive refuses to eject (EBUSY) while the disc is mounted.
 		if err := mounted.Release(); err != nil {
 			d.log.Warn("releasing disc mount", "device", device, "err", err)
@@ -439,10 +446,17 @@ func (d *daemon) rejectDisabled(ctx context.Context, device string, kind disc.Di
 // retry, is being processed.
 const msgRetryBusy = "A disc is being processed; wait for it to finish."
 
+// errNothingToReplace is why a rip cannot be replaced: no existing rip is in
+// its way (see Replaces).
+var errNothingToReplace = errors.New("no existing rip is in this rip's way; retry it instead")
+
 // retryOf is an errored rip to re-run (#91): its manifest and where it lives.
+// replace re-runs it over the existing rip that stopped it (#77); see
+// replaceRip.
 type retryOf struct {
-	m    *manifest.Manifest
-	path string
+	m       *manifest.Manifest
+	path    string
+	replace bool
 }
 
 func (d *daemon) setDriveRip(id string) {
@@ -477,11 +491,36 @@ func (d *daemon) RetryBlocked(m *manifest.Manifest) string {
 // Retry implements web.Retrier: it queues the errored rip m, whose manifest
 // is at path, for the pipeline loop to re-run.
 func (d *daemon) Retry(m *manifest.Manifest, path string) error {
-	if reason := d.RetryBlocked(m); reason != "" {
+	return d.queueRetry(retryOf{m: m, path: path})
+}
+
+// Replaces implements web.Retrier: it reports whether the errored rip m
+// stopped because a rip that did not fail already holds its confirmed
+// title's location, so retrying it needs Replace (#77).
+func (d *daemon) Replaces(m *manifest.Manifest) bool {
+	if m.Status != manifest.StatusError || !m.Identification.Confirmed {
+		return false
+	}
+	existing, err := manifest.Read(manifest.Path(d.root(m), m))
+	return err == nil && existing.ID != m.ID &&
+		existing.Status != manifest.StatusError && existing.Status != manifest.StatusCanceled
+}
+
+// Replace implements web.Retrier: it queues the errored rip m, whose
+// manifest is at path, to be re-run over the existing rip Replaces found.
+func (d *daemon) Replace(m *manifest.Manifest, path string) error {
+	if !d.Replaces(m) {
+		return errNothingToReplace
+	}
+	return d.queueRetry(retryOf{m: m, path: path, replace: true})
+}
+
+func (d *daemon) queueRetry(r retryOf) error {
+	if reason := d.RetryBlocked(r.m); reason != "" {
 		return errors.New(reason)
 	}
 	select {
-	case d.retry <- retryOf{m: m, path: path}:
+	case d.retry <- r:
 		return nil
 	default:
 		return errors.New("another retry was queued first")
@@ -506,7 +545,15 @@ func (d *daemon) handleRetry(ctx context.Context, r retryOf) {
 		return
 	}
 	d.log.Info("retrying rip", "id", m.ID, "device", m.Disc.Device)
-	d.handleDisc(ctx, m.Disc.Device, &retryOf{m: m, path: r.path})
+	d.handleDisc(ctx, m.Disc.Device, &retryOf{m: m, path: r.path, replace: r.replace})
+}
+
+// root is the output root m's rip belongs under.
+func (d *daemon) root(m *manifest.Manifest) string {
+	if m.Disc.Type == manifest.DiscTypeCD {
+		return d.cfg.Output.Music
+	}
+	return d.cfg.Output.Movies
 }
 
 func (d *daemon) ejectIfConfigured(ctx context.Context, device string) {
@@ -673,7 +720,8 @@ func (d *daemon) markIfCanceled(ctx context.Context, path string) {
 // rip into that same directory, its media files too). The exception is a
 // prior rip whose status is error or canceled: that is a failed or abandoned
 // attempt, not an archive,
-// so a retry replaces its manifest and rips over it. The caller is
+// so a retry replaces its manifest and rips over it. Any other is
+// errRipExists, which only a Replace (replaceRip, #77) clears. The caller is
 // expected to abort the disc on any error from relocate; on every error
 // path here the returned path is still oldPath's valid, already-written
 // manifest, so the caller can record the error there.
@@ -688,7 +736,7 @@ func relocate(root string, m *manifest.Manifest, oldPath string) (newPath string
 			return oldPath, fmt.Errorf("reading existing manifest at %s: %w", newPath, rerr)
 		}
 		if existing.Status != manifest.StatusError && existing.Status != manifest.StatusCanceled {
-			return oldPath, fmt.Errorf("manifest already exists at %s (status %s); refusing to overwrite an existing rip", newPath, existing.Status)
+			return oldPath, fmt.Errorf("manifest already exists at %s (status %s): %w", newPath, existing.Status, errRipExists)
 		}
 		// A failed or canceled rip is not worth preserving; let the retry
 		// replace it.
@@ -711,6 +759,73 @@ func relocate(root string, m *manifest.Manifest, oldPath string) (newPath string
 		return newPath, fmt.Errorf("cleaning up pre-confirmation manifest at %s: %w", oldPath, err)
 	}
 	return newPath, nil
+}
+
+// relocateConfirmed is how the rippers relocate a confirmed rip: a Replace
+// (retry.replace) first clears the existing rip with replaceRip, and an
+// errRipExists keeps the disc in the drive (keepDisc) so it can be replaced.
+func (d *daemon) relocateConfirmed(root string, m *manifest.Manifest, path string, retry *retryOf) (string, error) {
+	// Never at the rip's own location: that is its own manifest, not one in
+	// its way.
+	if retry != nil && retry.replace && manifest.Path(root, m) != path {
+		if err := replaceRip(root, m, time.Now()); err != nil {
+			return path, fmt.Errorf("replacing the existing rip: %w", err)
+		}
+		d.log.Info("replaced existing rip", "dir", manifest.Dir(root, m))
+	}
+	newPath, err := relocate(root, m, path)
+	if errors.Is(err, errRipExists) {
+		d.keepDisc = true
+	}
+	return newPath, err
+}
+
+// errRipExists is relocate's error for a rip that did not fail already
+// holding the confirmed location. A Replace from the web UI gets past it
+// (#77).
+var errRipExists = errors.New("refusing to overwrite an existing rip; replace it from the web UI")
+
+// replaceRip clears the existing rip at m's confirmed location so relocate
+// can put m there (#77): everything in its directory is deleted except its
+// manifest and rip log, which are renamed to "{name}.replaced-{stamp}" for
+// audit — names neither loadManifests nor whipper's *.log check match. With
+// no manifest there it does nothing. It refuses a directory that is not
+// strictly inside root or holds another rip's manifest, like the web UI's
+// Delete rip.
+func replaceRip(root string, m *manifest.Manifest, now time.Time) error {
+	path := manifest.Path(root, m)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if rel, err := filepath.Rel(root, dir); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%s is not inside the output root %s", dir, root)
+	}
+	logPath := manifest.LogPath(path)
+	children, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, c := range children {
+		if p := filepath.Join(dir, c.Name()); p != path && strings.HasSuffix(c.Name(), ".manifest.json") {
+			return fmt.Errorf("%s also holds another rip's manifest %s", dir, p)
+		}
+	}
+	for _, c := range children {
+		if p := filepath.Join(dir, c.Name()); p != path && p != logPath {
+			if err := os.RemoveAll(p); err != nil {
+				return err
+			}
+		}
+	}
+	suffix := ".replaced-" + now.UTC().Format("20060102T150405Z")
+	if err := os.Rename(logPath, logPath+suffix); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	// Last, so a failure above leaves the old rip listed in the web UI.
+	return os.Rename(path, path+suffix)
 }
 
 // startRipLog starts teeing the daemon's log into the rip log beside the

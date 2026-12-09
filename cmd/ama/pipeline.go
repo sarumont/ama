@@ -192,7 +192,7 @@ func (d *daemon) ripBluRay(ctx context.Context, device string, mounted disc.Moun
 		return
 	}
 
-	path, err = relocate(root, m, path)
+	path, err = d.relocateConfirmed(root, m, path, retry)
 	if err != nil {
 		recordError(path, d.log, "relocating manifest after confirmation", err)
 		return
@@ -582,7 +582,7 @@ func (d *daemon) ripCD(ctx context.Context, device string, retry *retryOf) (id s
 		return
 	}
 
-	path, err = relocate(root, m, path)
+	path, err = d.relocateConfirmed(root, m, path, retry)
 	if err != nil {
 		recordError(path, d.log, "relocating manifest after confirmation", err)
 		return

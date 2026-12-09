@@ -116,7 +116,9 @@ Always write atomically (write to temp file, rename).
   delete a finished (complete/error/canceled) rip's directory after an
   explicit confirmation (unblocks re-ripping that disc, #77), retry an
   errored rip whose disc is still in the drive, reusing its identification
-  (#91), and cancel the rip in progress after an explicit confirmation (#99)
+  (#91) — or, when an existing rip of the disc stopped it, replace that rip
+  after an explicit confirmation (#77) — and cancel the rip in progress
+  after an explicit confirmation (#99)
 - **No background queue** — one disc at a time; the drive is the queue
 
 ## Testing

@@ -157,6 +157,33 @@ func TestRelocateExistingByStatus(t *testing.T) {
 	}
 }
 
+// TestReplaceRipRefusesSharedDir: a directory holding another rip's manifest
+// is not cleared (#77), like the web UI's Delete rip.
+func TestReplaceRipRefusesSharedDir(t *testing.T) {
+	root := t.TempDir()
+	m := manifest.New(manifest.DiscTypeBluRay, "/dev/sr0")
+	m.Identification.Title, m.Identification.Year = "Iron Man 3", 2013
+	path := manifest.Path(root, m)
+	if err := manifest.Write(path, m); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(filepath.Dir(path), "Other.manifest.json")
+	media := filepath.Join(filepath.Dir(path), "Iron Man 3 (2013).mkv")
+	for _, p := range []string{other, media} {
+		if err := os.WriteFile(p, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := replaceRip(root, m, time.Now()); err == nil {
+		t.Fatal("replaceRip: want an error for a shared directory, got nil")
+	}
+	for _, p := range []string{path, other, media} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+}
+
 func TestRelocateNoOpWhenPathUnchanged(t *testing.T) {
 	root := t.TempDir()
 	m := manifest.New(manifest.DiscTypeCD, "/dev/sr0")
