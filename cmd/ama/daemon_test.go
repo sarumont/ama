@@ -170,7 +170,9 @@ func TestReplaceRip(t *testing.T) {
 	dir := filepath.Dir(path)
 	earlier := filepath.Join(dir, "Iron Man 3 (2013).manifest.json.replaced-20250101T000000Z")
 	extra := filepath.Join(dir, "extras", "Trailer.mkv")
-	for _, p := range []string{manifest.LogPath(path), earlier, extra, filepath.Join(dir, "Iron Man 3 (2013).mkv")} {
+	// Not an audit file, despite its name.
+	lookalike := filepath.Join(dir, "Feature.replaced-copy.mkv")
+	for _, p := range []string{manifest.LogPath(path), earlier, extra, lookalike, filepath.Join(dir, "Iron Man 3 (2013).mkv")} {
 		writeFile(t, p)
 	}
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)

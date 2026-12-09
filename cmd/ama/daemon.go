@@ -834,8 +834,11 @@ func replaceRip(root string, m *manifest.Manifest, now time.Time, outputRoots ..
 	if err != nil {
 		return err
 	}
+	audit := func(name string) bool {
+		return strings.HasPrefix(name, filepath.Base(path)+".replaced-") || strings.HasPrefix(name, filepath.Base(logPath)+".replaced-")
+	}
 	for _, c := range children {
-		if p := filepath.Join(dir, c.Name()); p != path && p != logPath && !strings.Contains(c.Name(), ".replaced-") {
+		if p := filepath.Join(dir, c.Name()); p != path && p != logPath && !audit(c.Name()) {
 			if err := os.RemoveAll(p); err != nil {
 				return err
 			}
