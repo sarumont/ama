@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -768,7 +769,8 @@ func (d *daemon) relocateConfirmed(root string, m *manifest.Manifest, path strin
 	// Never at the rip's own location: that is its own manifest, not one in
 	// its way.
 	if retry != nil && retry.replace && manifest.Path(root, m) != path {
-		if err := replaceRip(root, m, time.Now()); err != nil {
+		if err := replaceRip(root, m, time.Now(), d.cfg.Output.Movies, d.cfg.Output.Music); err != nil {
+			d.keepDisc = true // still in the way; the Replace can be retried
 			return path, fmt.Errorf("replacing the existing rip: %w", err)
 		}
 		d.log.Info("replaced existing rip", "dir", manifest.Dir(root, m))
@@ -788,20 +790,44 @@ var errRipExists = errors.New("refusing to overwrite an existing rip; replace it
 // replaceRip clears the existing rip at m's confirmed location so relocate
 // can put m there (#77): everything in its directory is deleted except its
 // manifest and rip log, which are renamed to "{name}.replaced-{stamp}" for
-// audit — names neither loadManifests nor whipper's *.log check match. With
-// no manifest there it does nothing. It refuses a directory that is not
-// strictly inside root or holds another rip's manifest, like the web UI's
-// Delete rip.
-func replaceRip(root string, m *manifest.Manifest, now time.Time) error {
-	path := manifest.Path(root, m)
+// audit — names neither loadManifests nor whipper's *.log check match — and
+// earlier replacements' such files. With no manifest there it does nothing.
+// Like the web UI's Delete rip, after resolving symlinks it refuses a
+// directory that is not strictly inside root, is or contains any of
+// outputRoots, or holds another rip's manifest at any depth.
+func replaceRip(root string, m *manifest.Manifest, now time.Time, outputRoots ...string) error {
+	dir, err := filepath.EvalSymlinks(manifest.Dir(root, m))
+	if os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	if dir == realRoot || !isWithin(realRoot, dir) {
+		return fmt.Errorf("%s is not inside the output root %s", dir, root)
+	}
+	for _, r := range outputRoots {
+		if rr, err := filepath.EvalSymlinks(r); r != "" && err == nil && isWithin(dir, rr) {
+			return fmt.Errorf("%s is or contains the output root %s", dir, r)
+		}
+	}
+	path := filepath.Join(dir, filepath.Base(manifest.Path(root, m)))
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if rel, err := filepath.Rel(root, dir); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("%s is not inside the output root %s", dir, root)
+	err = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err == nil && p != path && !e.IsDir() && strings.HasSuffix(e.Name(), ".manifest.json") {
+			return fmt.Errorf("%s also holds another rip's manifest %s", dir, p)
+		}
+		return err
+	})
+	if err != nil {
+		return err
 	}
 	logPath := manifest.LogPath(path)
 	children, err := os.ReadDir(dir)
@@ -809,12 +835,7 @@ func replaceRip(root string, m *manifest.Manifest, now time.Time) error {
 		return err
 	}
 	for _, c := range children {
-		if p := filepath.Join(dir, c.Name()); p != path && strings.HasSuffix(c.Name(), ".manifest.json") {
-			return fmt.Errorf("%s also holds another rip's manifest %s", dir, p)
-		}
-	}
-	for _, c := range children {
-		if p := filepath.Join(dir, c.Name()); p != path && p != logPath {
+		if p := filepath.Join(dir, c.Name()); p != path && p != logPath && !strings.Contains(c.Name(), ".replaced-") {
 			if err := os.RemoveAll(p); err != nil {
 				return err
 			}
@@ -826,6 +847,12 @@ func replaceRip(root string, m *manifest.Manifest, now time.Time) error {
 	}
 	// Last, so a failure above leaves the old rip listed in the web UI.
 	return os.Rename(path, path+suffix)
+}
+
+// isWithin reports whether p is base or lies beneath it, lexically.
+func isWithin(base, p string) bool {
+	rel, err := filepath.Rel(base, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // startRipLog starts teeing the daemon's log into the rip log beside the
