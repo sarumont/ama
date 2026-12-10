@@ -49,6 +49,9 @@ const (
 type stageRecorder struct {
 	t    *testing.T
 	root string
+	// skip is the ID of a manifest the pipeline is not writing: a rip a
+	// Replace (#77) removes partway through.
+	skip string
 
 	mu     sync.Mutex
 	stages []string
@@ -58,7 +61,7 @@ func (r *stageRecorder) observe(stage string) {
 	if r == nil {
 		return
 	}
-	m, _ := findManifest(r.t, r.root)
+	m, _ := findManifest(r.t, r.root, r.skip)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stages = append(r.stages, stage+":"+string(m.Status))
@@ -72,9 +75,13 @@ func (r *stageRecorder) list() []string {
 
 // findManifest returns the single manifest under root. Blu-ray manifests sit
 // one level down: {root}/{id or Title (Year)}/{name}.manifest.json.
-func findManifest(t *testing.T, root string) (*manifest.Manifest, string) {
+func findManifest(t *testing.T, root string, skipIDs ...string) (*manifest.Manifest, string) {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join(root, "*", "*.manifest.json"))
+	paths = slices.DeleteFunc(paths, func(p string) bool {
+		m, err := manifest.Read(p)
+		return err == nil && slices.Contains(skipIDs, m.ID)
+	})
 	if err != nil || len(paths) != 1 {
 		t.Errorf("want exactly one manifest under %s, got %v (err %v)", root, paths, err)
 		return &manifest.Manifest{}, ""
@@ -466,8 +473,11 @@ func TestRipBluRayPipeline(t *testing.T) {
 		retry          bool
 		retryOtherDisc bool
 		retryLabel     string // the errored rip's disc label; default discTitle
-		wantMethod     string // default "bdmv+tmdb"
-		wantLabel      string // disc.label; default discTitle
+		// replace makes the retry a Replace (#77) of a completed Iron Man 3
+		// rip already at its location.
+		replace    bool
+		wantMethod string // default "bdmv+tmdb"
+		wantLabel  string // disc.label; default discTitle
 		// freeBytes is the fake free space on output.temp and the library,
 		// one filesystem; 0 means plenty.
 		freeBytes uint64
@@ -821,6 +831,23 @@ func TestRipBluRayPipeline(t *testing.T) {
 			wantProcessed: true,
 		},
 		{
+			// The archived rip's media is deleted, its manifest and log kept
+			// as .replaced-* files, and the retry rips in its place.
+			name:          "replace an archived rip",
+			fixture:       "standard",
+			discTitle:     "Iron Man 3",
+			retry:         true,
+			replace:       true,
+			wantStatus:    manifest.StatusComplete,
+			wantStages:    stagesFullRip,
+			wantTracks:    tracksStandard,
+			wantDir:       ironMan3Dir,
+			wantTMDB:      true,
+			wantRadarr:    radarrAddAndScan,
+			wantArr:       &manifest.Arr{Added: true, ImportTriggered: true},
+			wantProcessed: true,
+		},
+		{
 			// #114: titles 0 and 1 (27.96 + 0.89 GB), a processed copy of
 			// the feature and 1 GB headroom need ~57.8 GB; nothing is ripped.
 			name:       "not enough free space",
@@ -982,6 +1009,8 @@ func TestRipBluRayPipeline(t *testing.T) {
 					label = "Other Disc"
 				}
 				prior.Disc.Label = &label
+				// A rip an existing one stopped never left its {ID} dir.
+				idPath := manifest.Path(movies, prior)
 				tmdbID := ironMan3ID
 				prior.Identification = manifest.Identification{
 					Method:      "bdmv+tmdb",
@@ -992,10 +1021,29 @@ func TestRipBluRayPipeline(t *testing.T) {
 					ConfirmedBy: "user",
 				}
 				priorPath := manifest.Path(movies, prior)
+				if tt.replace {
+					priorPath = idPath
+				}
 				if err := manifest.Write(priorPath, prior); err != nil {
 					t.Fatalf("writing errored manifest: %v", err)
 				}
-				retry = &retryOf{m: prior, path: priorPath}
+				retry = &retryOf{m: prior, path: priorPath, replace: tt.replace}
+			}
+			var archived *manifest.Manifest
+			if tt.replace {
+				archived = manifest.New(manifest.DiscTypeBluRay, testDevice)
+				archived.Status = manifest.StatusComplete
+				archived.Identification = retry.m.Identification
+				archivedPath := manifest.Path(movies, archived)
+				if err := manifest.Write(archivedPath, archived); err != nil {
+					t.Fatal(err)
+				}
+				stages.skip = archived.ID
+				for _, p := range []string{manifest.LogPath(archivedPath), filepath.Join(filepath.Dir(archivedPath), "Old Cut.mkv")} {
+					if err := os.WriteFile(p, []byte("old"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			if tt.retry && !tt.retryOtherDisc {
 				// The errored attempt's partial titles, left in staging, must
@@ -1123,6 +1171,22 @@ func TestRipBluRayPipeline(t *testing.T) {
 			}
 			if m.Status != tt.wantStatus {
 				t.Errorf("status = %q, want %q", m.Status, tt.wantStatus)
+			}
+			if archived != nil {
+				if _, err := os.Stat(filepath.Join(dir, "Old Cut.mkv")); !os.IsNotExist(err) {
+					t.Errorf("replaced rip's media still present: %v", err)
+				}
+				kept, _ := filepath.Glob(filepath.Join(dir, "*.replaced-*"))
+				if len(kept) != 2 {
+					t.Errorf("replaced rip's kept files = %q, want its manifest and log", kept)
+				}
+				for _, p := range kept {
+					if strings.Contains(p, ".manifest.json.") {
+						if old, err := manifest.Read(p); err != nil || old.ID != archived.ID {
+							t.Errorf("kept manifest %s: id %v, err %v; want %s", p, old, err, archived.ID)
+						}
+					}
+				}
 			}
 			if got := stages.list(); !slices.Equal(got, tt.wantStages) {
 				t.Errorf("stages:\n got  %q\n want %q", got, tt.wantStages)

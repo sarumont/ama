@@ -57,7 +57,9 @@ disc:
   eject_on_complete: true          # eject once a rip finishes: complete,
                                    # error, or canceled (not on shutdown);
                                    # false keeps a failed disc in the
-                                   # drive so the web UI can retry it
+                                   # drive so the web UI can retry it;
+                                   # a disc an existing rip blocks always
+                                   # stays, for the web UI's Replace
   read_offsets:                    # per-drive sample read offset for CD rips,
     /dev/sr0: 6                    # keyed by device path (required for CD;
                                     # see "CD Drive Read Offset" below)

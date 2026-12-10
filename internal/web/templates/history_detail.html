@@ -4,7 +4,7 @@
 
   Data: historyDetailViewData (handlers.go) — CurrentPath, the embedded
   historyRow fields, Manifest, DetectedAt, ManifestPath, ManifestJSON, Log,
-  HasLog and RetryBlocked.
+  HasLog, RetryBlocked and Replaces.
 */}}
 
 {{define "title"}}{{.Title}}{{end}}
@@ -33,7 +33,9 @@
 
 {{if eq .Status "error"}}
   {{if .RetryBlocked}}
-<p><button type="button" disabled title="{{.RetryBlocked}}">Retry rip</button> <span class="progress-note">{{.RetryBlocked}}</span></p>
+<p><button type="button" disabled title="{{.RetryBlocked}}">{{if .Replaces}}Replace existing rip{{else}}Retry rip{{end}}</button> <span class="progress-note">{{.RetryBlocked}}</span></p>
+  {{else if .Replaces}}
+{{template "replace-button" .ID}}
   {{else}}
 {{template "retry-button" .ID}}
   {{end}}

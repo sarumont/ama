@@ -35,6 +35,8 @@
       (the zero value) render nothing for that section.
     - {{template "retry-button" .ID}} — the Retry button for an errored rip
       (#91): POSTs /history/:id/retry, showing a refusal inline below it.
+    - {{template "replace-button" .ID}} — the same for an errored rip stopped
+      by an existing rip (#77): POSTs /history/:id/replace after a confirm.
 */}}
 
 {{define "layout"}}<!doctype html>
@@ -68,5 +70,12 @@
 {{define "retry-button"}}<p>
   <button type="button" hx-post="/history/{{.}}/retry"
     hx-on::response-error="this.parentElement.nextElementSibling.textContent = event.detail.xhr.responseText">Retry rip</button>
+</p>
+<p class="flag" role="alert"></p>{{end}}
+
+{{define "replace-button"}}<p>
+  <button type="button" class="danger" hx-post="/history/{{.}}/replace"
+    hx-confirm="Replace the existing rip? Its media is deleted before this disc is ripped (its manifest and log are kept beside the new rip); if the new rip fails, the old one is gone."
+    hx-on::response-error="this.parentElement.nextElementSibling.textContent = event.detail.xhr.responseText">Replace existing rip</button>
 </p>
 <p class="flag" role="alert"></p>{{end}}

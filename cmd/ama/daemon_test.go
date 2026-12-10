@@ -157,6 +157,106 @@ func TestRelocateExistingByStatus(t *testing.T) {
 	}
 }
 
+// TestReplaceRip: the existing rip's media goes, subdirectories included;
+// its manifest and log, and an earlier replacement's, are kept (#77).
+func TestReplaceRip(t *testing.T) {
+	root := t.TempDir()
+	m := manifest.New(manifest.DiscTypeBluRay, "/dev/sr0")
+	m.Identification.Title, m.Identification.Year = "Iron Man 3", 2013
+	path := manifest.Path(root, m)
+	if err := manifest.Write(path, m); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	earlier := filepath.Join(dir, "Iron Man 3 (2013).manifest.json.replaced-20250101T000000Z")
+	extra := filepath.Join(dir, "extras", "Trailer.mkv")
+	// Not an audit file, despite its name.
+	lookalike := filepath.Join(dir, "Feature.replaced-copy.mkv")
+	for _, p := range []string{manifest.LogPath(path), earlier, extra, lookalike, filepath.Join(dir, "Iron Man 3 (2013).mkv")} {
+		writeFile(t, p)
+	}
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	if err := replaceRip(root, m, now, root); err != nil {
+		t.Fatalf("replaceRip: %v", err)
+	}
+	entries, _ := os.ReadDir(dir)
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Name())
+	}
+	want := []string{
+		"Iron Man 3 (2013).manifest.json.replaced-20250101T000000Z",
+		"Iron Man 3 (2013).manifest.json.replaced-20261209T120000Z",
+		"Iron Man 3 (2013).rip.txt.replaced-20261209T120000Z",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("left in the rip dir:\n got  %q\n want %q", got, want)
+	}
+}
+
+// TestReplaceRipRefuses: like the web UI's Delete rip, replaceRip deletes
+// nothing in a directory that holds another rip's manifest at any depth,
+// resolves outside the root, or contains another output root (#77).
+func TestReplaceRipRefuses(t *testing.T) {
+	m := manifest.New(manifest.DiscTypeBluRay, "/dev/sr0")
+	m.Identification.Title, m.Identification.Year = "Iron Man 3", 2013
+	tests := []struct {
+		name string
+		// setup prepares root and returns the rip dir's real path and any
+		// further output roots.
+		setup func(t *testing.T, root string) (dir string, roots []string)
+	}{
+		{"nested manifest", func(t *testing.T, root string) (string, []string) {
+			dir := manifest.Dir(root, m)
+			writeFile(t, filepath.Join(dir, "extras", "Other.manifest.json"))
+			return dir, nil
+		}},
+		{"symlink outside the root", func(t *testing.T, root string) (string, []string) {
+			outside := t.TempDir()
+			if err := os.Symlink(outside, manifest.Dir(root, m)); err != nil {
+				t.Fatal(err)
+			}
+			return outside, nil
+		}},
+		{"contains another output root", func(t *testing.T, root string) (string, []string) {
+			dir := manifest.Dir(root, m)
+			music := filepath.Join(dir, "music")
+			writeFile(t, filepath.Join(music, "Album", "Album.flac"))
+			return dir, []string{music}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir, roots := tt.setup(t, root)
+			path := filepath.Join(dir, filepath.Base(manifest.Path(root, m)))
+			if err := manifest.Write(path, m); err != nil {
+				t.Fatal(err)
+			}
+			media := filepath.Join(dir, "Iron Man 3 (2013).mkv")
+			writeFile(t, media)
+			if err := replaceRip(root, m, time.Now(), roots...); err == nil {
+				t.Fatal("replaceRip: want an error, got nil")
+			}
+			for _, p := range []string{path, media} {
+				if _, err := os.Stat(p); err != nil {
+					t.Errorf("%s: %v", p, err)
+				}
+			}
+		})
+	}
+}
+
+func writeFile(t *testing.T, p string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRelocateNoOpWhenPathUnchanged(t *testing.T) {
 	root := t.TempDir()
 	m := manifest.New(manifest.DiscTypeCD, "/dev/sr0")
