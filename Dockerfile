@@ -97,7 +97,7 @@ FROM debian:trixie-slim AS makemkv-builder
 #   docker build --build-arg MAKEMKV_VERSION=x.y.z ...
 # makemkv.com moves superseded releases to /download/old/, so every download
 # below falls back there — an older pin keeps building after a new release.
-ARG MAKEMKV_VERSION=2.0.0
+ARG MAKEMKV_VERSION=2.1.0
 
 # "MakeMKV (signature) <support@makemkv.com>"
 ARG MAKEMKV_GPG_KEY=2ECF23305F1FC0B32001673394E3083A18042697

@@ -183,7 +183,7 @@ Then `docker compose pull && docker compose up -d`.
 | Arg | Default | Purpose |
 |---|---|---|
 | `AMA_VERSION` | *(empty)* | Version stamped into `ama --version` and manifests' `ama_version`; CI sets it to the release version. Empty builds report `0.0.0-dev` |
-| `MAKEMKV_VERSION` | `2.0.0` | MakeMKV beta builds expire ~60 days after release — bump this and rebuild when `makemkvcon` reports an expired version |
+| `MAKEMKV_VERSION` | `2.1.0` | MakeMKV beta builds expire ~60 days after release — bump this and rebuild when `makemkvcon` reports an expired version |
 | `TESSERACT_LANGS` | `eng osd fra deu spa ita jpn` | Tesseract language packs bundled into the image |
 | `PGSRIP_VERSION` | `0.1.12` | pgsrip release used for PGS → SRT |
 | `WHIPPER_VERSION` | `0.10.0-5+b3` | Exact installable Debian *binary* package version of whipper (not just the source version — a binNMU rebuild can append `+bN`). Pinned rather than a bare `apt-get install whipper` for reproducibility and to match the whipper 0.10.0 output shape `internal/testutil/testdata/examples/whipper/` fixtures assume (#9) |
