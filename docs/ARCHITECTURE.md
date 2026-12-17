@@ -174,7 +174,7 @@ considered complete.
 
 ## Web UI
 
-Four views, served via Go `html/template` + HTMX for live updates:
+Four views, plus a debug bundle download, served via Go `html/template` + HTMX for live updates:
 
 | View | Path | Purpose |
 |------|------|---------|
@@ -182,6 +182,7 @@ Four views, served via Go `html/template` + HTMX for live updates:
 | Confirm | `/confirm/:id` | TMDB/MB candidate selection, manifest preview |
 | History | `/history` | Completed rips, with warnings/errors inline |
 | Rip detail | `/history/:id` | One rip's metadata, full log, and raw manifest |
+| Debug bundle | `/history/:id/debug.tgz` | Gzipped tar of the rip's `manifest.json`, `rip.txt` and `subtitles.json` (whichever exist), for sending when a rip goes wrong |
 
 Each rip's log is written beside its manifest as `{base}.rip.txt` (the
 daemon's log records, teed while that rip is in flight). Not `.log`: released

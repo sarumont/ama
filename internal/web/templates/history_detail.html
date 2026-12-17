@@ -41,6 +41,8 @@
   {{end}}
 {{end}}
 
+<p><a class="button" href="/history/{{.ID}}/debug.tgz">Download debug bundle</a></p>
+
 {{if or (eq .Status "complete") (eq .Status "error") (eq .Status "canceled")}}
 <p><a class="button danger" href="/history/{{.ID}}/delete_confirmation">Delete rip&hellip;</a></p>
 {{end}}
