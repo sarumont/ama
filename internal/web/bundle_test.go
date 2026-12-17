@@ -23,7 +23,7 @@ func readBundle(t *testing.T, body []byte) map[string]string {
 	if err != nil {
 		t.Fatalf("gzip: %v", err)
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
 	out := map[string]string{}
 	for {
