@@ -174,7 +174,7 @@ considered complete.
 
 ## Web UI
 
-Four views, served via Go `html/template` + HTMX for live updates:
+Four views, plus a debug bundle download, served via Go `html/template` + HTMX for live updates:
 
 | View | Path | Purpose |
 |------|------|---------|
