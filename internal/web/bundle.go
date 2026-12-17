@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,7 +60,10 @@ func (s *Server) handleDebugBundle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/gzip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(base)+".debug.tgz"))
+	// FormatMediaType quotes the name per RFC 2183, and switches to the
+	// RFC 5987 filename*= form for non-ASCII titles.
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(base) + ".debug.tgz"})
+	w.Header().Set("Content-Disposition", disposition)
 	_, _ = w.Write(buf.Bytes())
 }
 

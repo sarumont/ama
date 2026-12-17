@@ -95,6 +95,38 @@ func TestHandleDebugBundle(t *testing.T) {
 	}
 }
 
+func TestHandleDebugBundleUnreadableFileIs500(t *testing.T) {
+	root := copyFixtureDir(t, testdataMovies)
+	srv := newHandlerTestServer(t, root, "")
+	const id = "11111111-1111-1111-1111-111111111111"
+	manifestPath := filepath.Join(root, "Iron Man 3 (2013)", "Iron Man 3 (2013).manifest.json")
+
+	// A directory where rip.txt should be is a read error other than
+	// "not exist", so the bundle must fail rather than skip it.
+	if err := os.Mkdir(manifest.LogPath(manifestPath), 0o755); err != nil {
+		t.Fatalf("making log dir: %v", err)
+	}
+	if rec := get(t, srv, "/history/"+id+"/debug.tgz"); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+}
+
+func TestHandleDebugBundleNonASCIIFilename(t *testing.T) {
+	root := t.TempDir()
+	m := manifest.New(manifest.DiscTypeBluRay, "/dev/sr0")
+	m.Identification.Title = "Amélie"
+	m.Identification.Year = 2001
+	m.Status = manifest.StatusComplete
+	if err := manifest.Write(manifest.Path(root, m), m); err != nil {
+		t.Fatalf("writing manifest: %v", err)
+	}
+	srv := newHandlerTestServer(t, root, "")
+
+	// RFC 5987 form: the name is percent-encoded UTF-8, not raw bytes.
+	got := get(t, srv, "/history/"+m.ID+"/debug.tgz").Header().Get("Content-Disposition")
+	mustContain(t, got, "filename*=utf-8''Am%C3%A9lie")
+}
+
 func TestHandleHistoryDetailLinksDebugBundle(t *testing.T) {
 	root := copyFixtureDir(t, testdataMovies)
 	srv := newHandlerTestServer(t, root, "")
